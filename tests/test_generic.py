@@ -325,6 +325,35 @@ def test_without_column_headings_a_name_above_an_item_is_left_alone():
     assert document["line_items"][0]["description"] == "R.410"
 
 
+HALF_READ = (
+    "DOVE FLUIDA COCCO | 4,99",
+    "SCONTO FIDATY 30% | 1,50-S",
+    "BAGNOVIDAL ALM.KARITE | 2,99",
+    "SCONTO FIDATY 40% | 20-S",
+    "SFILATINO MORBIDO | 1,81",
+)
+
+
+def test_a_half_read_discount_is_completed_from_the_total():
+    """The crease ate the '1,' of '1,20-S'; the total and the payment agree."""
+    document = receipt(*HALF_READ, "TOTALE EURO | 7,09", "PAGAMENTO CARTA | 7,09")
+    assert document["status"] == "ok"
+    assert [a["amount_minor"] for a in document["adjustments"]] == [-150, -120]
+
+
+def test_a_completed_amount_needs_checking_when_the_total_was_read_once():
+    document = receipt(*HALF_READ, "TOTALE EURO | 7,09")
+    assert document["status"] == "review"
+    assert document["adjustments"][1]["needs_review"]
+    assert document["totals"]["balanced"]
+
+
+def test_digits_that_do_not_end_the_missing_amount_complete_nothing():
+    document = receipt(*HALF_READ, "TOTALE EURO | 7,99", "PAGAMENTO CARTA | 7,99")
+    assert document["status"] == "review"
+    assert not document["totals"]["balanced"]
+
+
 def test_the_time_beside_the_date_is_not_a_price():
     document = receipt(
         "01/06/2022 | 12:39",

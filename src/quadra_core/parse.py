@@ -16,6 +16,7 @@ from quadra_core.pipeline.lines import (
     load_tsv,
     median_glyph_height,
 )
+from quadra_core.pipeline.mend import mend
 from quadra_core.pipeline.validate import validate
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
@@ -59,6 +60,8 @@ def parse_tsv(
         if "printed_total_not_found" in extraction.warnings:
             extraction.warnings.remove("printed_total_not_found")
     validation = validate(extraction)
+    if not validation.balanced and mend(extraction, validation, lines):
+        validation = validate(extraction)
 
     if image is not None and not validation.balanced:
         repair = recheck.repair(extraction, validation, image, lines)
