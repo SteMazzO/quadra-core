@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -221,54 +222,57 @@ def _runs(words: list[Word]) -> list[Line]:
     return runs
 
 
-def _overlaps(line: Line, word: Word) -> bool:
-    """Whether a word sits over or under one of the line's words, not beside it.
+def _stacked(a: Word, b: Word) -> bool:
+    """Whether one word sits over the other, not beside it.
 
     Half of the wider word has to be covered: OCR now and then stretches a box
     over its neighbour on the same row.
     """
-    return any(
-        min(w.right, word.right) - max(w.left, word.left) > max(w.width, word.width) / 2
-        for w in line.words
-    )
+    return min(a.right, b.right) - max(a.left, b.left) > max(a.width, b.width) / 2
 
 
 def _cluster(
     words: list[Word], limit: float, samples: list[tuple[float, float]]
 ) -> list[Line]:
-    """Group words whose centres agree once the page's slope is taken out."""
+    """Group words whose centres agree once the page's slope is taken out.
 
-    def level(word: Word) -> float:
-        # Where this word's row would cross the left edge, following the local slope.
-        return word.cy - local_slope(samples, word.cy) * word.cx
+    Two words of one row never sit one above the other. Where two want the
+    same place the nearer has it and the other looks again: a column heading
+    must not take the first price's place and push every price down a row.
+    """
+    # Where each word's row would cross the left edge, following the local slope.
+    level = [w.cy - local_slope(samples, w.cy) * w.cx for w in words]
+    rows: list[list[int]] = []
+    barred: set[tuple[int, int]] = set()
 
-    lines: list[Line] = []
-    centres: list[float] = []
-    for word in sorted(words, key=lambda w: (level(w), w.left)):
-        here = level(word)
-        # The nearest row that has room for the word: two words of one row
-        # never sit one above the other.
+    def miss(word: int, row: int) -> float:
+        return abs(level[word] - sum(level[i] for i in rows[row]) / len(rows[row]))
+
+    queue = deque(sorted(range(len(words)), key=lambda i: (level[i], words[i].left)))
+    while queue:
+        word = queue.popleft()
         near = [
-            i
-            for i in range(len(lines))
-            if abs(here - centres[i]) <= limit and not _overlaps(lines[i], word)
+            row
+            for row in range(len(rows))
+            if (word, row) not in barred and miss(word, row) <= limit
         ]
-        if near:
-            index = min(near, key=lambda i: abs(here - centres[i]))
-            line = lines[index]
-            # Running mean, so one stray box does not drag the centre.
-            centres[index] = (centres[index] * len(line.words) + here) / (
-                len(line.words) + 1
-            )
-            line.words.append(word)
+        for row in sorted(near, key=lambda row: miss(word, row)):
+            rivals = [i for i in rows[row] if _stacked(words[i], words[word])]
+            if all(miss(i, row) > miss(word, row) for i in rivals):
+                for rival in rivals:
+                    rows[row].remove(rival)
+                    barred.add((rival, row))
+                    queue.append(rival)
+                rows[row].append(word)
+                break
         else:
-            lines.append(Line(words=[word]))
-            centres.append(here)
+            rows.append([word])
 
-    for i, line in enumerate(lines):
-        line.words.sort(key=lambda w: w.left)
-        line.index = i
-    return lines
+    rows.sort(key=lambda row: sum(level[i] for i in row) / len(row))
+    return [
+        Line(sorted((words[i] for i in row), key=lambda w: w.left), index)
+        for index, row in enumerate(rows)
+    ]
 
 
 def group_lines(words: list[Word], *, tolerance: float = 0.6) -> list[Line]:
