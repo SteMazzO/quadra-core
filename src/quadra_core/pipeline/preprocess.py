@@ -32,18 +32,40 @@ class Report:
     steps: list[str] = field(default_factory=list)
 
 
+# EXIF orientation -> the turn that puts the photo upright.
+_ORIENTATION_TAG = 0x0112
+_TURNS = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
+
+
+def upright(image: Image.Image) -> Image.Image:
+    """Turn a photo the way the camera says it was held.
+
+    Not ImageOps.exif_transpose: that rewrites the EXIF block, and raises on the
+    malformed tags some phones write.
+    """
+    turn = _TURNS.get(image.getexif().get(_ORIENTATION_TAG))
+    return image if turn is None else image.transpose(turn)
+
+
 def load_grayscale(path: Path, report: Report | None = None) -> Image.Image:
     """Open an image as grayscale, decoding JPEGs at reduced scale."""
     image = Image.open(path)
     if report is not None:
         report.source_size = image.size
 
-    # draft() only works before exif_transpose() decodes the image.
+    # draft() only works before the image is decoded.
     if image.format == "JPEG":
         image.draft("L", (DRAFT_MIN_WIDTH, DRAFT_MIN_WIDTH))
 
-    image = ImageOps.exif_transpose(image)
-    return image.convert("L")
+    return upright(image).convert("L")
 
 
 def _probe(image: Image.Image) -> Image.Image:
