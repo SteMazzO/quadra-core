@@ -159,12 +159,14 @@ def _fit_slope(line: Line) -> float | None:
     return covariance / variance
 
 
-def _slope_samples(lines: list[Line], page_width: float) -> list[tuple[float, float]]:
+def _slope_samples(
+    lines: list[Line], page_width: float, spread: float = _SLOPE_MIN_SPREAD
+) -> list[tuple[float, float]]:
     """(y, slope) for every row long enough to say which way it runs, sorted by y."""
     samples = []
     for line in lines:
         xs = [w.cx for w in line.words]
-        if not xs or (max(xs) - min(xs)) < page_width * _SLOPE_MIN_SPREAD:
+        if not xs or (max(xs) - min(xs)) < page_width * spread:
             continue
         slope = _fit_slope(line)
         if slope is not None:
@@ -189,6 +191,48 @@ def local_slope(samples: list[tuple[float, float]], y: float) -> float:
     return _median([slope for _y, slope in nearest])
 
 
+# Words side by side this close, in glyph heights, are one run of text: near
+# enough that no slope can have moved the second off the first's row.
+_RUN_GAP = 1.5
+_RUN_STEP = 0.3
+# A run has to cross this much of the page for its slope to mean anything.
+_RUN_MIN_SPREAD = 0.25
+
+
+def _runs(words: list[Word]) -> list[Line]:
+    """Chain each word to the one just left of it. The runs show the page's slope."""
+    runs: list[Line] = []
+    for word in sorted(words, key=lambda w: w.left):
+        best, best_step = None, 0.0
+        for run in runs:
+            last = run.words[-1]
+            reach = min(word.height, last.height)
+            step = abs(word.cy - last.cy)
+            if (
+                -0.5 * reach <= word.left - last.right <= _RUN_GAP * reach
+                and step <= _RUN_STEP * reach
+                and (best is None or step < best_step)
+            ):
+                best, best_step = run, step
+        if best is None:
+            runs.append(Line(words=[word]))
+        else:
+            best.words.append(word)
+    return runs
+
+
+def _overlaps(line: Line, word: Word) -> bool:
+    """Whether a word sits over or under one of the line's words, not beside it.
+
+    Half of the wider word has to be covered: OCR now and then stretches a box
+    over its neighbour on the same row.
+    """
+    return any(
+        min(w.right, word.right) - max(w.left, word.left) > max(w.width, word.width) / 2
+        for w in line.words
+    )
+
+
 def _cluster(
     words: list[Word], limit: float, samples: list[tuple[float, float]]
 ) -> list[Line]:
@@ -202,15 +246,21 @@ def _cluster(
     centres: list[float] = []
     for word in sorted(words, key=lambda w: (level(w), w.left)):
         here = level(word)
-        for index in range(len(lines) - 1, -1, -1):
-            if abs(here - centres[index]) <= limit:
-                line = lines[index]
-                # Running mean, so one stray box does not drag the centre.
-                centres[index] = (centres[index] * len(line.words) + here) / (
-                    len(line.words) + 1
-                )
-                line.words.append(word)
-                break
+        # The nearest row that has room for the word: two words of one row
+        # never sit one above the other.
+        near = [
+            i
+            for i in range(len(lines))
+            if abs(here - centres[i]) <= limit and not _overlaps(lines[i], word)
+        ]
+        if near:
+            index = min(near, key=lambda i: abs(here - centres[i]))
+            line = lines[index]
+            # Running mean, so one stray box does not drag the centre.
+            centres[index] = (centres[index] * len(line.words) + here) / (
+                len(line.words) + 1
+            )
+            line.words.append(word)
         else:
             lines.append(Line(words=[word]))
             centres.append(here)
@@ -227,10 +277,11 @@ def group_lines(words: list[Word], *, tolerance: float = 0.6) -> list[Line]:
         return []
 
     limit = median_glyph_height(words) * tolerance
-    # The first pass only finds which way the rows slope.
-    first = _cluster(words, limit, [])
-
     page_width = max(w.right for w in words) - min(w.left for w in words)
+    # Long runs give a first idea of the slope without guessing at the rows;
+    # the rows found with it, name to price, then show it exactly.
+    rough = _slope_samples(_runs(words), page_width, _RUN_MIN_SPREAD)
+    first = _cluster(words, limit, rough)
     samples = _slope_samples(first, page_width)
     if not samples or max(abs(s) for _y, s in samples) < _SLOPE_IGNORED:
         return first
