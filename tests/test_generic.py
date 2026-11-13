@@ -161,6 +161,7 @@ def test_a_footer_label_never_becomes_the_first_item():
         ("IMPORTO PAGATO", "paid"),
         ("Totale Pagato", "paid"),
         ("Subtot", "subtotal"),
+        ("SUB. TOTAL", "subtotal"),
         ("ITEMS: 13", "count"),
         ("POWERADE MOUNTAIN", None),
         ("VANILLA CHOCO HEART CAKE", None),
@@ -250,6 +251,38 @@ def test_an_italian_quantity_line_with_its_barcode_gives_the_quantity():
     assert document["status"] == "ok"
     first = document["line_items"][0]
     assert (first["quantity"], first["unit_price_minor"]) == ("2", 159)
+
+
+@pytest.mark.parametrize(
+    ("line", "quantity", "unit", "total"),
+    [
+        ("2 x 0,120 EUR", "2", 12, "0,24"),
+        ("N 2,126 KG X EURO 1,29/KG", "2.126", 129, "2,74"),
+        ("Cad 0,30 Pz. 6", "6", 30, "1,80"),
+        ("0,594 kg x 3,49 EUR/kg", "0.594", 349, "2,07"),
+    ],
+)
+def test_a_quantity_line_is_read_whichever_way_it_is_written(
+    line, quantity, unit, total
+):
+    document = receipt(line, f"SHOPPER | {total}", "PANE | 1,00", "TOTALE | 9,99")
+    first = document["line_items"][0]
+    assert (first["quantity"], first["unit_price_minor"]) == (quantity, unit)
+    assert "quantity_unverified" not in first["flags"]
+
+
+def test_tax_printed_after_the_total_and_paid_on_top_is_added():
+    document = receipt(
+        "KUE PILUS ASIN | 16,800",
+        "KACANG MEDAN | 28,690",
+        "TOTAL : | 45,490",
+        "PPN: | 4,549",
+        "DEBIT BCA: | 50,039",
+    )
+    assert document["status"] == "ok"
+    assert document["totals"]["total_minor"] == 50039
+    assert document["totals"]["subtotal_minor"] == 45490
+    assert document["totals"]["tax_minor"] == 4549
 
 
 def test_the_time_beside_the_date_is_not_a_price():

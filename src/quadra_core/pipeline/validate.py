@@ -53,7 +53,8 @@ def quantity_problem(item: LineItem) -> str | None:
         return "incomplete line"
     if q <= 0 or q > MAX_QUANTITY:
         return f"out of range: {q}"
-    if abs(times(q, item.unit_price_minor) - item.line_total_minor) > 1:
+    # A unit price printed to a tenth of a cent is kept to the cent: allow for it.
+    if abs(times(q, item.unit_price_minor) - item.line_total_minor) > max(1, q / 2):
         return f"{q} x {item.unit_price_minor} != {item.line_total_minor}"
     # Real and misread fractions look alike unless the fraction was printed.
     if q != q.to_integral_value() and item.quantity_source == "reconstructed":

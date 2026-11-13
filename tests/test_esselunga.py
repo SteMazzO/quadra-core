@@ -614,7 +614,7 @@ def test_a_modifier_reaches_past_a_discount_to_the_item_it_fits():
     """A discount line between a modifier and its item is not a wall."""
     items = [_priced(0, 199), _priced(3, 518)]
     warnings: list[str] = []
-    _attach([(1, Decimal(2), 259)], items, warnings)
+    _attach([(1, [(Decimal(2), Decimal(259))])], items, warnings)
 
     assert items[1].quantity == Decimal(2)
     assert items[1].quantity_source == "modifier"
@@ -625,7 +625,7 @@ def test_a_modifier_reaches_past_a_discount_to_the_item_it_fits():
 def test_a_modifier_that_fits_no_neighbour_is_reported_not_dropped():
     items = [_priced(0, 500)]
     warnings: list[str] = []
-    _attach([(1, Decimal(3), 100)], items, warnings)
+    _attach([(1, [(Decimal(3), Decimal(100))])], items, warnings)
 
     assert items[0].quantity_source == "implicit"
     assert warnings == ["modifier_unattached:line1"]

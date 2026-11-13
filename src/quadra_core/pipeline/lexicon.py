@@ -255,7 +255,7 @@ def _plain(word: str) -> str:
     """Lower-case, unaccented, with punctuation dropped from both ends."""
     word = unicodedata.normalize("NFKD", word.casefold())
     word = "".join(c for c in word if not unicodedata.combining(c))
-    word = word.strip(" :;,*=()[]<>!?\"'")
+    word = word.strip(" .:;,*=()[]<>!?\"'")
     if sum(c.isalpha() for c in word) >= 2:
         word = word.translate(_LETTERS)
     return word

@@ -133,11 +133,17 @@ _VAT_CODE = re.compile(r"\W{0,2}[A-Za-z]?([A-Da-d])\W{0,2}")
 _VAT_MARGIN = 0.06
 
 # A line that is only a quantity and a unit price: '8 x 2,99', '2 PZ X E. 1,59',
-# '0,456 kg x 12,90 EUR/kg'. Only a barcode may come before it.
+# '0,456 kg x 12,90 EUR/kg'. Only a barcode may come before it. Such a line is
+# never an item, even when its unit price sits in the price column.
 _MODIFIER = re.compile(
     r"\W*(?:\d{5,}\W+)?(\d+(?:[.,]\d+)?)\s*[^\W\d_]{0,3}\s*[xX\u00d7*@]\W*(?:E\.?|EUR)?\W*"
     r"(\d\S*\d|\d)\W*(?:\s\D{1,6})?"
 )
+_BARCODE = re.compile(r"^\W*\d{5,}\W")
+# OCR reads the comma of '2,99' as ';' or ':' often enough.
+_NUMBER = re.compile(r"\d+(?:[.,;:]+\d+)*")
+_LETTERS = re.compile(r"[^\W\d_]+")
+_FINE = re.compile(r"\d+[.,]\d{3}")
 
 _CURRENCY_MARK = re.compile(rf"(?:{CURRENCY})\.?:?", re.IGNORECASE)
 
@@ -424,20 +430,34 @@ def _item(
     )
 
 
-def _modifier(line: Line, fmt: Format) -> tuple[Decimal, int] | None:
-    """Read a quantity line such as '8 x 2,99': (quantity, unit price)."""
-    found = _MODIFIER.fullmatch(line.text)
-    if not found:
-        return None
-    quantity = parse_quantity(found.group(1))
-    unit = parse_amount(found.group(2), fmt)
-    if quantity is None or unit is None or unit <= 0:
-        return None
-    return quantity, unit
+def _modifier(line: Line, fmt: Format) -> list[tuple[Decimal, Decimal]]:
+    """Read a line that is only a quantity and a unit price, whichever comes first.
+
+    '8 x 2,99', '2 PZ X E. 1,59', '0,456 kg x 12,90 EUR/kg', 'Cad 0,30 Pz. 6',
+    '2 x 0,120 EUR'. Returns the (quantity, unit price) readings the line
+    allows, likeliest first: the price of the item beside it says which holds.
+    """
+    text = _BARCODE.sub("", line.text)
+    numbers = _NUMBER.findall(text)
+    if len(numbers) != 2 or any(len(word) > 4 for word in _LETTERS.findall(text)):
+        return []
+    readings = []
+    # A unit price as money first, then one to a tenth of a cent, '0,120'.
+    for fine in (False, True):
+        for quantity_text, unit_text in (numbers, numbers[::-1]):
+            quantity = parse_quantity(quantity_text)
+            unit: Decimal | int | None = parse_amount(unit_text, fmt)
+            if fine:
+                unit = None
+                if fmt.places == 2 and _FINE.fullmatch(unit_text):
+                    unit = Decimal(unit_text.replace(",", ".")) * 100
+            if quantity is not None and unit is not None and unit > 0:
+                readings.append((quantity, Decimal(unit)))
+    return readings
 
 
 def _attach(
-    modifiers: list[tuple[int, Decimal, int]],
+    modifiers: list[tuple[int, list[tuple[Decimal, Decimal]]]],
     items: list[LineItem],
     warnings: list[str],
 ) -> None:
@@ -445,19 +465,25 @@ def _attach(
 
     The item printed below is tried first, then the one above.
     """
-    for line_index, quantity, unit in modifiers:
+    for line_index, readings in modifiers:
         below = next((i for i in items if i.line_index > line_index), None)
         above = next((i for i in reversed(items) if i.line_index < line_index), None)
-        for item in (below, above):
-            if (
-                item is not None
+        fit = next(
+            (
+                (item, quantity, unit)
+                for quantity, unit in readings
+                for item in (below, above)
+                if item is not None
                 and abs(times(quantity, unit) - item.line_total_minor) <= 1
-            ):
-                item.quantity, item.unit_price_minor = quantity, unit
-                item.quantity_source = "modifier"
-                break
-        else:
+            ),
+            None,
+        )
+        if fit is None:
             warnings.append(f"modifier_unattached:line{line_index}")
+            continue
+        item, quantity, unit = fit
+        item.quantity, item.unit_price_minor = quantity, times(Decimal(1), unit)
+        item.quantity_source = "modifier"
 
 
 def _footer(lines: list[Line], fmt: Format, out: Extraction) -> None:
@@ -481,6 +507,7 @@ def _footer(lines: list[Line], fmt: Format, out: Extraction) -> None:
     ]
     final = totals[-1] if totals else None
 
+    late_tax: list[Charge] = []
     for index, (kind, amount, line) in enumerate(labelled):
         before_total = final is None or index < final
         if kind == "total" and index == final:
@@ -496,8 +523,9 @@ def _footer(lines: list[Line], fmt: Format, out: Extraction) -> None:
             signed = -abs(amount) if kind == "discount" else amount
             out.charges.append(Charge(kind, line.text, signed, line.index))
         elif kind == "tax":
-            # Tax printed under the total is a breakdown of it, never added.
+            # Tax printed under the total is a breakdown of it, as a rule.
             out.tax_breakdown_minor += abs(amount)
+            late_tax.append(Charge(kind, line.text, abs(amount), line.index))
         elif kind == "paid" and out.paid_minor is None:
             out.paid_minor = abs(amount)
         elif kind == "payment" and index >= paying and out.paid_minor is None:
@@ -505,6 +533,17 @@ def _footer(lines: list[Line], fmt: Format, out: Extraction) -> None:
             out.payments_minor.append(abs(amount))
         elif kind == "change":
             out.change_minor = abs(amount)
+
+    # 'TOTAL', the tax, then that much more paid: the total was the sum before tax.
+    printed, settled = out.printed_total_minor, out.settled_minor
+    if (
+        out.tax_breakdown_minor
+        and None not in {printed, settled}
+        and printed + out.tax_breakdown_minor == settled
+    ):
+        out.charges += late_tax
+        out.subtotal_minor = out.subtotal_minor or printed
+        out.printed_total_minor, out.tax_breakdown_minor = settled, 0
 
 
 def _without_currency(line: Line, fmt: Format) -> Line:
@@ -556,7 +595,7 @@ def _split(
             rows and (kind in _FOOTER_START or kind == "count" or (price and tall))
         ):
             return rows, unpriced, position
-        if price is None or _modifier(line, fmt):
+        if price is None or _MODIFIER.fullmatch(line.text):
             unpriced.append(line)
         else:
             rows.append(_Row(line, money, price))
@@ -572,11 +611,11 @@ def _read_rows(
     first_row = rows[0].line.index if rows else 0
     by_index = {line.index: line for line in unpriced}
     modifiers = [
-        (line.index, *modifier)
+        (line.index, readings)
         for line in unpriced
-        if line.index >= first_row - 1 and (modifier := _modifier(line, out.fmt))
+        if line.index >= first_row - 1 and (readings := _modifier(line, out.fmt))
     ]
-    taken = {index for index, _quantity, _unit in modifiers}
+    taken = {index for index, _readings in modifiers}
 
     for row in rows:
         line, amount = row.line, row.price[2]
