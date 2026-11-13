@@ -89,7 +89,19 @@ class Extraction:
     printed_total_supplied: bool = False
     payments_minor: list[int] = field(default_factory=list)
     change_minor: int = 0
+    # 'Importo pagato': what was paid in all, change already taken off.
+    paid_minor: int | None = None
     warnings: list[str] = field(default_factory=list)
+
+    @property
+    def settled_minor(self) -> int | None:
+        """What the payment lines say the receipt came to, or None without any."""
+        if self.paid_minor is not None:
+            return self.paid_minor
+        if self.payments_minor:
+            return sum(self.payments_minor) - self.change_minor
+        return None
+
     # Lines that looked like products but had no readable price.
     skipped_lines: list[int] = field(default_factory=list)
     # Line index -> price of nameless lines the re-read dropped as a repeated price.
@@ -135,6 +147,8 @@ _DATE = re.compile(r"\b\d{1,4}[/.-]\d{1,2}[/.-]\d{2,4}\b")
 # The share of item lines that must show a quantity in one place for it to be a column.
 _COLUMN_SHARE = 0.5
 MAX_QUANTITY = 1000
+# No country taxes a shop's goods at more rates than this.
+_MAX_RATES = 4
 
 # Footer lines that end the items. Payments only count once one of these is seen,
 # since 'CARTA' and 'BAR' are also things people buy.
@@ -254,6 +268,8 @@ class _Layout:
     leading_quantity: bool = False
     trailing_quantity: bool = False
     vat_column: float | None = None
+    # The number beside each price is its tax rate, '10,00', not a unit price.
+    rate_column: bool = False
 
 
 def _leading(row: _Row) -> Decimal | None:
@@ -272,10 +288,16 @@ def _trailing(row: _Row) -> Decimal | None:
     return parse_quantity(row.line.words[index].text)
 
 
-def _layout(rows: list[_Row], block: Block) -> _Layout:
+def _beside(row: _Row) -> Money | None:
+    """Return the amount printed just left of the row's price, if there is one."""
+    return next((m for m in row.money if m[1] == row.price[0] - 1), None)
+
+
+def _layout(rows: list[_Row], block: Block, fmt: Format) -> _Layout:
     if not rows:
         return _Layout()
     needed = max(1.0, len(rows) * _COLUMN_SHARE)
+    beside = [m[2] for row in rows if (m := _beside(row))]
     spots = [
         block.fraction(word.cx)
         for row in rows
@@ -287,6 +309,14 @@ def _layout(rows: list[_Row], block: Block) -> _Layout:
         trailing_quantity=sum(_trailing(r) is not None for r in rows) >= needed,
         # One letter-shaped word is not a column.
         vat_column=sorted(spots)[len(spots) // 2] if len(spots) >= 2 else None,
+        # Tax rates are a few round numbers under a hundred, the same all down
+        # the receipt.
+        rate_column=len(beside) >= needed
+        and len(set(beside)) <= _MAX_RATES
+        and all(
+            value % 10**fmt.places == 0 and 0 < value < 100 * 10**fmt.places
+            for value in beside
+        ),
     )
 
 
@@ -313,12 +343,14 @@ def _quantity(row: _Row, layout: _Layout) -> tuple[Decimal, int | None, str, set
             ):
                 return quantity, unit, "parsed", {index, *range(first, last + 1)}
 
+    beside = _beside(row)
+    near = set(range(beside[0], beside[1] + 1)) if beside else set()
+    rate = near if layout.rate_column else set()
     # A unit price beside the total, its quantity unreadable: divide to get it.
-    if units and units[-1][1] == total_index - 1 and units[-1][2] > 0 and total > 0:
-        first, last, unit = units[-1]
-        quantity = (Decimal(total) / unit).quantize(Decimal("0.001"))
+    if beside and not rate and beside[2] > 0 and total > 0:
+        quantity = (Decimal(total) / beside[2]).quantize(Decimal("0.001"))
         if quantity <= MAX_QUANTITY:
-            return quantity, unit, "reconstructed", set(range(first, last + 1))
+            return quantity, beside[2], "reconstructed", near
 
     for wanted, read, index in (
         (layout.leading_quantity, _leading, 0),
@@ -328,8 +360,8 @@ def _quantity(row: _Row, layout: _Layout) -> tuple[Decimal, int | None, str, set
         # '2' is a quantity only in a quantity column; 'x2' says so itself.
         marked = quantity is not None and not words[index].text.isdigit()
         if quantity is not None and (wanted or marked) and total % int(quantity) == 0:
-            return quantity, total // int(quantity), "parsed", {index}
-    return Decimal(1), total, "implicit", set()
+            return quantity, total // int(quantity), "parsed", {index} | rate
+    return Decimal(1), total, "implicit", rate
 
 
 def _vat(row: _Row, block: Block, layout: _Layout) -> tuple[int, str | None]:
@@ -436,15 +468,17 @@ def _footer(lines: list[Line], fmt: Format, out: Extraction) -> None:
         if (kind := role(line.text)) and (money := money_tokens(line, fmt))
     ]
     # The total is the last one printed before the first payment.
-    paid = next(
+    paying = next(
         (
             i
             for i, (kind, _a, _l) in enumerate(labelled)
-            if kind in {"payment", "change"}
+            if kind in {"payment", "change", "paid"}
         ),
         len(labelled),
     )
-    totals = [i for i, (kind, _a, _l) in enumerate(labelled[:paid]) if kind == "total"]
+    totals = [
+        i for i, (kind, _a, _l) in enumerate(labelled[:paying]) if kind == "total"
+    ]
     final = totals[-1] if totals else None
 
     for index, (kind, amount, line) in enumerate(labelled):
@@ -464,7 +498,10 @@ def _footer(lines: list[Line], fmt: Format, out: Extraction) -> None:
         elif kind == "tax":
             # Tax printed under the total is a breakdown of it, never added.
             out.tax_breakdown_minor += abs(amount)
-        elif kind == "payment" and index >= paid:
+        elif kind == "paid" and out.paid_minor is None:
+            out.paid_minor = abs(amount)
+        elif kind == "payment" and index >= paying and out.paid_minor is None:
+            # Payments listed after the amount paid only break it down again.
             out.payments_minor.append(abs(amount))
         elif kind == "change":
             out.change_minor = abs(amount)
@@ -507,9 +544,13 @@ def _split(
         # The time beside a date, '12:39', reads as a price with a misread comma.
         if _DATE.search(line.text):
             continue
+        kind = role(line.text)
+        # Column headings: the items start below them, whatever was priced above.
+        if len(line.words) > 1 and kind in {None, "tax"} and is_heading(line.text):
+            rows, unpriced = [], [line]
+            continue
         money = money_tokens(line, fmt)
         price = price_of(line, money, block, column)
-        kind = role(line.text)
         tall = median_glyph_height(line.words) > glyph * _TALL_LINE_RATIO
         if (price and kind in _FOOTER_START) or (
             rows and (kind in _FOOTER_START or kind == "count" or (price and tall))
@@ -526,7 +567,7 @@ def _read_rows(
     rows: list[_Row], unpriced: list[Line], block: Block, out: Extraction
 ) -> None:
     """Turn the priced rows into items and discounts, and note the lines left over."""
-    layout = _layout(rows, block)
+    layout = _layout(rows, block, out.fmt)
     out.vat_column = layout.vat_column
     first_row = rows[0].line.index if rows else 0
     by_index = {line.index: line for line in unpriced}
@@ -594,6 +635,6 @@ def extract(lines: list[Line]) -> Extraction:
         out.warnings.append("price_column_not_found")
     if not out.items:
         out.warnings.append("no_items_extracted")
-    if out.printed_total_minor is None and not out.payments_minor:
+    if out.printed_total_minor is None and out.settled_minor is None:
         out.warnings.append("printed_total_not_found")
     return out

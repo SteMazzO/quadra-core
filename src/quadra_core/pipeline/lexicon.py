@@ -6,6 +6,7 @@ means for the sum is decided by the arithmetic, not by the word.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from itertools import pairwise
 
@@ -31,6 +32,10 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "total kembalian",
         "cash change",
         "change due",
+    ),
+    "paid": (
+        "importo pagato",
+        "totale pagato",
     ),
     "payment": (
         "cash",
@@ -165,6 +170,7 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "subtotal",
         "sub total",
         "subttl",
+        "subtot",
         "subtotale",
         "sous total",
         "soustotal",
@@ -276,10 +282,19 @@ _COMPILED = [
 ]
 
 
+_LETTERS_ONLY = re.compile(r"[^\W\d_]{2,}")
+
+
 def is_heading(text: str) -> bool:
-    """Whether a line is nothing but column headings."""
-    words = [plain for word in text.split() if (plain := _plain(word))]
-    return bool(words) and all(word in HEADINGS for word in words)
+    """Whether a line is nothing but column headings: 'DESCRIZIONE IVA Prezzo(€)'.
+
+    Beside two headings, one other word is let through: 'IVA%' reads as 'IVAX'.
+    """
+    if any(c.isdigit() for c in text):
+        return False
+    words = _LETTERS_ONLY.findall(_plain(text))
+    known = sum(any(_same(word, heading) for heading in HEADINGS) for word in words)
+    return known > 0 and len(words) - known <= (known >= 2)
 
 
 def role(text: str) -> str | None:

@@ -158,6 +158,9 @@ def test_a_footer_label_never_becomes_the_first_item():
         ("RESTO", "change"),
         ("Uang Bayar", "payment"),
         ("Pagamento Carta di Cre", "payment"),
+        ("IMPORTO PAGATO", "paid"),
+        ("Totale Pagato", "paid"),
+        ("Subtot", "subtotal"),
         ("ITEMS: 13", "count"),
         ("POWERADE MOUNTAIN", None),
         ("VANILLA CHOCO HEART CAKE", None),
@@ -171,7 +174,66 @@ def test_footer_labels(text, expected):
 def test_column_headings():
     assert is_heading("IVA EURO")
     assert is_heading("Qty Description Amount")
+    assert is_heading("DESCRIZIONE PREZZO(E) IVA")
+    # 'IVA%' read as 'IVAX', and a letter doubled.
+    assert is_heading("DESCRIZZIONE IVAX PREZZO")
     assert not is_heading("PANE INTEGRALE")
+    assert not is_heading("EURO 21,29")
+
+
+def test_what_is_priced_above_the_column_headings_is_not_an_item():
+    """A receipt shown in a shop's app: its total and shop name come first."""
+    document = receipt(
+        "2026-02-24 | 17.40",
+        "Esselunga di Santa Viola",
+        "IVA EURO",
+        "PATATE | 2,75",
+        "SCONTO 30% | 0,83-S",
+        "SALMONE PQ RIUNIONE | 15,48",
+        "TOTALE EURO | 17,40",
+        "PAGAMENTO CARTA DI CREDITO | 17,40",
+    )
+    assert document["status"] == "ok"
+    assert items(document) == [
+        ("PATATE", "1", 275),
+        ("SALMONE PQ RIUNIONE", "1", 1548),
+    ]
+
+
+def test_the_amount_paid_is_not_a_second_payment():
+    """'Subtot' is no item, and 'Importo pagato' repeats the payment above it."""
+    document = receipt(
+        "DESCRIZIONE IVA PREZZO",
+        "ARACHIDI/CIOCCOLATO 10,00 | 1,99",
+        "CASTAGNE SGUSC MORBIDE 4,00 | 3,89",
+        "Subtot | 5,88",
+        "TOTALE | 5,88",
+        "di cui IVA | 0,33",
+        "Pagamento elettronico | 5,88",
+        "RESTO | 0,00",
+        "IMPORTO PAGATO | 5,88",
+        "DETTAGLIO PAGAMENTI",
+        "BANCOMAT | 5,88",
+    )
+    assert document["status"] == "ok"
+    assert document["totals"]["total_minor"] == 588
+    assert document["totals"]["subtotal_minor"] == 588
+    assert not document["warnings"]
+
+
+def test_a_column_of_tax_rates_is_not_a_column_of_unit_prices():
+    document = receipt(
+        "ARACHIDI/CIOCCOLATO 10,00 | 1,99",
+        "CASTAGNE SGUSC MORBIDE 4,00 | 3,89",
+        "6 VANILLINA 22,00 | 0,65",
+        "TOTALE | 6,53",
+    )
+    assert document["status"] == "ok"
+    assert items(document) == [
+        ("ARACHIDI/CIOCCOLATO", "1", 199),
+        ("CASTAGNE SGUSC MORBIDE", "1", 389),
+        ("6 VANILLINA", "1", 65),
+    ]
 
 
 def test_an_italian_quantity_line_with_its_barcode_gives_the_quantity():

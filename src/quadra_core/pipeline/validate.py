@@ -155,11 +155,7 @@ def validate(extraction: Extraction) -> Validation:
     base = result.items_subtotal_minor + sum(
         a.amount_minor for a in extraction.adjustments
     )
-    payments = (
-        sum(extraction.payments_minor) - extraction.change_minor
-        if extraction.payments_minor
-        else None
-    )
+    payments = extraction.settled_minor
 
     # Prices shown net of tax are rounded one by one, so they can miss the
     # printed subtotal by a unit. The subtotal is then the figure to carry on.

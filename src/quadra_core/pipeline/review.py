@@ -46,7 +46,7 @@ def _total_reasons(
     if total is None:
         return [Reason("total_missing", "total", "The total could not be read.")]
     if validation.total_disputed:
-        paid = sum(extraction.payments_minor) - extraction.change_minor
+        paid = extraction.settled_minor or 0
         return [
             Reason(
                 "total_disputed",
