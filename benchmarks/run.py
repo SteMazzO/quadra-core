@@ -2,63 +2,35 @@
 
     uv run --group bench python benchmarks/run.py cord --split validation
     uv run --group bench python benchmarks/run.py synthetic --split IT
-    uv run --group bench python benchmarks/run.py openprices --split IT --engine photo
+    uv run --group bench python benchmarks/run.py openprices --split IT \
+        --engine rapidocr --jobs 6
 
 `--engine truth` feeds the dataset's own transcription to the parser, which
-scores the parsing alone. Any other engine reads the photos.
+scores the parsing alone. Any other engine reads the photos: see engines.py.
 """
 
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import sys
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import asdict
+from functools import partial
+from itertools import islice
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 from datasets import DATASETS
-from scoring import Sample, score, summarise
-
-from quadra_core import parse_image, parse_tsv
-
-TSV_HEADER = "\t".join(
-    [
-        *("level", "page_num", "block_num", "par_num", "line_num", "word_num"),
-        *("left", "top", "width", "height", "conf", "text"),
-    ]
-)
+from engines import read
+from scoring import Outcome, Sample, score, summarise
 
 
-def to_tsv(words) -> str:
-    """Write ground-truth words the way Tesseract would."""
-    rows = []
-    for text, left, top, width, height in words:
-        # A transcribed box can hold several words: share its width by length.
-        step = width / max(1, len(text))
-        start = 0
-        for part in text.split():
-            start = text.index(part, start)
-            rows.append(
-                f"5\t1\t1\t1\t1\t{len(rows) + 1}\t{round(left + start * step)}\t{top}"
-                f"\t{round(len(part) * step)}\t{height}\t100\t{part}"
-            )
-            start += len(part)
-    return "\n".join([TSV_HEADER, *rows]) + "\n"
-
-
-def read(sample: Sample, engine: str, cache: Path) -> dict:
-    """Parse one sample, from its ground-truth words or from its photo."""
-    if engine == "truth":
-        return parse_tsv(to_tsv(sample.words)).document
-    photo = cache / "photos" / f"{sample.id}.png"
-    if not photo.exists():
-        from PIL import Image  # noqa: PLC0415
-
-        photo.parent.mkdir(parents=True, exist_ok=True)
-        Image.open(io.BytesIO(sample.image)).save(photo)
-    return parse_image(photo).document
+def work(sample: Sample, engine: str, cache: Path) -> tuple[Outcome, dict]:
+    """Parse and score one sample."""
+    document = read(sample, engine, cache).document
+    return score(sample, document), document
 
 
 def main() -> None:
@@ -68,33 +40,23 @@ def main() -> None:
     ap.add_argument("--split", default="validation", help="or a country: IT, DE...")
     ap.add_argument("--engine", default="truth")
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--jobs", type=int, default=1, help="processes to run side by side")
     ap.add_argument("--cache", type=Path, default=Path.home() / ".cache/quadra-bench")
-    ap.add_argument("--failures", type=Path, help="write each wrong receipt here")
+    ap.add_argument("--out", type=Path, help="write one JSON line per receipt here")
     args = ap.parse_args()
 
-    outcomes = []
-    for count, sample in enumerate(DATASETS[args.dataset](args.cache, args.split)):
-        if args.limit is not None and count >= args.limit:
-            break
-        document = read(sample, args.engine, args.cache)
-        outcome = score(sample, document)
-        outcomes.append(outcome)
-        if args.failures and not outcome.exact:
-            args.failures.mkdir(parents=True, exist_ok=True)
-            (args.failures / f"{sample.id}.json").write_text(
-                json.dumps(
-                    {"truth": sample.truth, "document": document},
-                    indent=1,
-                    default=lambda o: (
-                        getattr(o, "__dict__", None)
-                        or {k: getattr(o, k) for k in o.__slots__}
-                        if hasattr(o, "__slots__")
-                        else str(o)
-                    ),
-                    ensure_ascii=False,
-                )
-            )
-    print(json.dumps(summarise(outcomes), indent=1))
+    samples = islice(DATASETS[args.dataset](args.cache, args.split), args.limit)
+    job = partial(work, engine=args.engine, cache=args.cache)
+    with ProcessPoolExecutor(args.jobs) as pool:
+        results = list(pool.map(job, samples) if args.jobs > 1 else map(job, samples))
+
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        with args.out.open("w", encoding="utf-8") as file:
+            for outcome, document in results:
+                row = {**asdict(outcome), "document": document}
+                file.write(json.dumps(row, ensure_ascii=False) + "\n")
+    print(json.dumps(summarise([outcome for outcome, _document in results]), indent=1))
 
 
 if __name__ == "__main__":

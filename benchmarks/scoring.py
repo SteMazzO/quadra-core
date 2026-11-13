@@ -91,6 +91,8 @@ class Outcome:
     quantities_right: int = 0
     # Every annotated amount right: each item's line total, and the total.
     exact: bool = False
+    # The parsed lines add up to the parsed total, whatever the truth says.
+    balanced: bool = False
 
 
 def _match(
@@ -98,15 +100,22 @@ def _match(
 ) -> list[tuple[int, int]]:
     """Pair true and predicted items with equal line totals, likeliest names first.
 
-    With `unit`, the true figure may also be the unit price: volunteers typing in
-    a receipt record either.
+    With `unit`, the true figure may also be the unit price, or the price after
+    the discount printed under it: volunteers typing in a receipt record any.
     """
     pairs = sorted(
         (-similarity(item.name, guess["description"]), t, p)
         for t, item in enumerate(truth)
         for p, guess in enumerate(predicted)
         if item.total == abs(guess["line_total_minor"])
-        or (unit and item.total == guess["unit_price_minor"])
+        or (
+            unit
+            and item.total
+            in {
+                guess["unit_price_minor"],
+                guess["line_total_minor"] + guess["discount_minor"],
+            }
+        )
     )
     used_true: set[int] = set()
     used_predicted: set[int] = set()
@@ -122,8 +131,8 @@ def _match(
 def score(sample: Sample, document: dict[str, Any]) -> Outcome:
     """Score one parsed document against the sample's ground truth."""
     truth = sample.truth
-    outcome = Outcome(sample.id, document["status"])
     totals = document["totals"]
+    outcome = Outcome(sample.id, document["status"], balanced=totals["balanced"])
 
     for name, expected, got in (
         ("total", truth.total, totals["total_minor"]),
@@ -190,6 +199,7 @@ def summarise(outcomes: list[Outcome]) -> dict[str, Any]:
             sum(o.quantities_true for o in outcomes),
         )
 
+    summary["balanced"] = _ratio(sum(o.balanced for o in outcomes), len(outcomes))
     summary["exact_receipts"] = _ratio(sum(o.exact for o in outcomes), len(outcomes))
     # The promise the library makes: a receipt it calls 'ok' needs no checking.
     ok = [o for o in outcomes if o.status == "ok"]

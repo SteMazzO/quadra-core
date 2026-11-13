@@ -43,6 +43,8 @@ test = [
 ]
 bench = [
     "pyarrow",
+    "rapidocr>=3.10",
+    "onnxruntime",
 ]
 
 [project.scripts]
