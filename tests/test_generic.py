@@ -285,6 +285,46 @@ def test_tax_printed_after_the_total_and_paid_on_top_is_added():
     assert document["totals"]["tax_minor"] == 4549
 
 
+DECO = (
+    "DESCRIZIONE IVA Prezzo(€)",
+    "DECO'PISELLI MEDI LATTA G",
+    "R.410 10,00% | 1,90",
+    "158013181",
+    "M.BIANCO PANGRI' INTEGR.",
+    "G.250 4,00% | 1,99",
+    "154271737",
+    "CUCCHIARA RICOTTA GR500 4,00% | 3,50",
+    "900067969",
+    "TOTALE COMPLESSIVO | 7,39",
+)
+
+
+def test_a_name_printed_over_two_lines_is_put_together():
+    """The Decò layout: the name, then its end with the tax rate and the price."""
+    document = receipt(*DECO)
+    assert document["status"] == "ok"
+    assert [i["description"] for i in document["line_items"]] == [
+        "DECO'PISELLI MEDI LATTA G R.410",
+        "M.BIANCO PANGRI' INTEGR. G.250",
+        "CUCCHIARA RICOTTA GR500",
+    ]
+    assert not document["warnings"]
+
+
+def test_notes_under_the_items_are_not_the_start_of_the_next_name():
+    rows = ["KOPI SUSU | 18,000", "+DINGIN", "NASI GORENG | 25,000", "+SPESIAL"]
+    document = receipt("ITEM PRICE", *rows, "TOTAL | 43,000")
+    assert [i["description"] for i in document["line_items"]] == [
+        "KOPI SUSU",
+        "NASI GORENG",
+    ]
+
+
+def test_without_column_headings_a_name_above_an_item_is_left_alone():
+    document = receipt(*DECO[1:])
+    assert document["line_items"][0]["description"] == "R.410"
+
+
 def test_the_time_beside_the_date_is_not_a_price():
     document = receipt(
         "01/06/2022 | 12:39",

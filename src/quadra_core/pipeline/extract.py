@@ -139,6 +139,7 @@ _MODIFIER = re.compile(
     r"\W*(?:\d{5,}\W+)?(\d+(?:[.,]\d+)?)\s*[^\W\d_]{0,3}\s*[xX\u00d7*@]\W*(?:E\.?|EUR)?\W*"
     r"(\d\S*\d|\d)\W*(?:\s\D{1,6})?"
 )
+_RATE = re.compile(r"\d{1,2}(?:[.,]\d{1,2})?%")
 _BARCODE = re.compile(r"^\W*\d{5,}\W")
 # OCR reads the comma of '2,99' as ';' or ':' often enough.
 _NUMBER = re.compile(r"\d+(?:[.,;:]+\d+)*")
@@ -155,6 +156,11 @@ _COLUMN_SHARE = 0.5
 MAX_QUANTITY = 1000
 # No country taxes a shop's goods at more rates than this.
 _MAX_RATES = 4
+# The share of items with a name above them that shows names run over two lines.
+_WRAPPED_SHARE = 0.4
+# A name has two letters in a row.
+_NAMED = re.compile(r"[^\W\d_]{2,}")
+_AMOUNT_LIKE = re.compile(r"\d[.,;:]\d\d")
 
 # Footer lines that end the items. Payments only count once one of these is seen,
 # since 'CARTA' and 'BAR' are also things people buy.
@@ -406,7 +412,10 @@ def _item(
             w
             for i, w in enumerate(line.words[:end])
             # The 'x' and '@' of '2 x @ 12.000' go with the numbers.
-            if i not in used and not (used and w.text in {"x", "X", "@", "*"})
+            if i not in used
+            and not (used and w.text in {"x", "X", "@", "*"})
+            # '10,00%' is the row's tax rate.
+            and not _RATE.fullmatch(w.text)
         ]
     )
     borrowed = (
@@ -484,6 +493,41 @@ def _attach(
         item, quantity, unit = fit
         item.quantity, item.unit_price_minor = quantity, times(Decimal(1), unit)
         item.quantity_source = "modifier"
+
+
+def _unwrap(items: list[LineItem], unpriced: dict[int, Line], taken: set[int]) -> None:
+    """Give items the first half of a name printed over two lines.
+
+    'DECO'PISELLI MEDI LATTA G' above 'R.410 10,00% 1,90'. On a receipt that
+    prints one line per item, a name with no price above an item is an item
+    whose price was not read, so the receipt as a whole has to show the habit.
+    It also has to print column headings, which say that what stands under
+    them starts an item: without them such lines may be notes under the item
+    above, 'No ice', as may any that follow the last item.
+    """
+    first = min((item.line_index for item in items), default=0)
+    last = max((item.line_index for item in items), default=0)
+    if not any(i < first and is_heading(l.text) for i, l in unpriced.items()) or any(
+        index > last and index not in taken and _NAMED.search(line.text)
+        for index, line in unpriced.items()
+    ):
+        return
+    wrapped = [
+        (item, above)
+        for item in items
+        if not item.borrowed_name
+        and (above := unpriced.get(item.line_index - 1)) is not None
+        and above.index not in taken
+        and _NAMED.search(above.text)
+        # An amount, however garbled, makes it an item of its own.
+        and not _AMOUNT_LIKE.search(above.text)
+    ]
+    if len(wrapped) < max(2.0, len(items) * _WRAPPED_SHARE):
+        return
+    for item, above in wrapped:
+        words = strip_noise(above.words)
+        item.description = " ".join([*(w.text for w in words), item.description])
+        taken.add(above.index)
 
 
 def _footer(lines: list[Line], fmt: Format, out: Extraction) -> None:
@@ -644,6 +688,7 @@ def _read_rows(
         out.items.append(item)
 
     _attach(modifiers, out.items, out.warnings)
+    _unwrap(out.items, by_index, taken)
     # A line of column headings says where the items start, even when the first
     # of them lost their prices.
     start = max(
