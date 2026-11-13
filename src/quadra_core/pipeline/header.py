@@ -1,0 +1,129 @@
+"""Find who issued a receipt and when: what is printed around the items."""
+
+from __future__ import annotations
+
+import datetime
+import re
+from collections import Counter
+
+from quadra_core.pipeline.lexicon import is_heading, role
+from quadra_core.pipeline.lines import Line
+
+# 28/08/24, 17-09-2026, 1.6.22: day and month in the order the country writes
+# them. A year glued to the time, '24-02-202618:24', still ends after 4 digits.
+_DAY_MONTH = re.compile(r"(?<!\d)(\d{1,2})([/.-])(\d{1,2})\2(20\d{2}|\d{2})")
+_YEAR_FIRST = re.compile(r"(?<!\d)(20\d{2})([/.-])(\d{1,2})\2(\d{1,2})(?!\d)")
+# The time printed after it: '12:10', '13.57'.
+_TIME = re.compile(r"\W{0,3}([01]?\d|2[0-3])[:.]([0-5]\d)(?!\d)")
+
+# Italian VAT number: 11 digits behind 'P.IVA', 'Partita IVA' or 'P.I:'.
+_VAT_ID = re.compile(
+    r"\bP(?:ARTITA|ART)?\W{0,2}I(?:VA)?\W{0,3}(?:IT)?\s?(\d{11})(?!\d)", re.IGNORECASE
+)
+
+# Where an Italian receipt's header ends: 'DOCUMENTO COMMERCIALE di vendita o
+# prestazione'.
+_BODY = re.compile(r"documento|commerciale|vendita|prestazione", re.IGNORECASE)
+# Header lines that are not the shop's name.
+_NOT_A_NAME = re.compile(
+    r"non fiscale|scontrino|www\.|\.it\b|^(?:via|viale|piazza|corso|tel)\b",
+    re.IGNORECASE,
+)
+# How many lines down the shop's name may be printed.
+_NAME_REACH = 8
+
+
+def _date(year: int, month: int, day: int) -> datetime.date | None:
+    try:
+        return datetime.date(year, month, day)
+    except ValueError:
+        return None
+
+
+def date(lines: list[Line]) -> dict[str, str | None]:
+    """Return the day the receipt was issued, as ISO, and the time if printed.
+
+    The date with a time beside it is the one the till printed; without one,
+    the first date. Where both orders are possible the day comes first, as
+    most of the world writes it, unless another date on the receipt says
+    otherwise.
+    """
+    found: list[tuple[int, int, int, str | None]] = []  # year, month, day, time
+    loose: list[tuple[int, int, int, str | None]] = []  # year, first, second, time
+    for line in lines:
+        text = line.text
+        for match in _YEAR_FIRST.finditer(text):
+            year, _, month, day = match.groups()
+            found.append((int(year), int(month), int(day), _time(text, match.end())))
+        for match in _DAY_MONTH.finditer(text):
+            first, _, second, year = match.groups()
+            full = int(year) + (2000 if len(year) == 2 else 0)
+            loose.append((full, int(first), int(second), _time(text, match.end())))
+    # Only a date with its time can say the month comes first: '8/14/16' is
+    # also a street number.
+    witnesses = [d for d in loose if d[3]] or loose
+    if any(second > 12 for _year, _first, second, _time_ in witnesses):
+        found += loose
+    else:
+        found += [(year, month, day, time) for year, day, month, time in loose]
+
+    dates = [
+        (day, time)
+        for year, month, number, time in found
+        if (day := _date(year, month, number))
+    ]
+    if not dates:
+        return {"value": None, "time": None}
+    # The till's own date has the time beside it, and may be printed twice.
+    pool = [(day, time) for day, time in dates if time] or dates[:1]
+    day = Counter(day for day, _time_ in pool).most_common(1)[0][0]
+    time = next((time for other, time in pool if other == day), None)
+    return {"value": day.isoformat(), "time": time}
+
+
+def _time(text: str, start: int) -> str | None:
+    """Return the time printed right after a date, as HH:MM."""
+    match = _TIME.match(text, start)
+    return f"{int(match.group(1)):02d}:{match.group(2)}" if match else None
+
+
+def _valid_vat_id(digits: str) -> bool:
+    """Check an Italian VAT number's last digit, which guards the other ten."""
+    total = 0
+    for position, char in enumerate(digits):
+        value = int(char)
+        if position % 2:
+            value = value * 2 - 9 if value > 4 else value * 2
+        total += value
+    return total % 10 == 0
+
+
+def merchant(lines: list[Line], first_item: int | None) -> dict[str, str | None]:
+    """Return the shop's name, from the top of the receipt, and its VAT number."""
+    vat_id = next(
+        (
+            match.group(1)
+            for line in lines
+            for match in _VAT_ID.finditer(line.text)
+            if _valid_vat_id(match.group(1))
+        ),
+        None,
+    )
+    name = None
+    for line in lines[
+        : min(_NAME_REACH, len(lines) if first_item is None else first_item)
+    ]:
+        cleaned = line.text.strip(" *-=_,:;|'\"\N{BLACK STAR}")
+        # Below the document's title or the column headings there is no name.
+        if _BODY.search(cleaned) or is_heading(cleaned):
+            break
+        if (
+            sum(c.isalpha() for c in cleaned) >= 2
+            # An address, a phone number or a product has figures in it.
+            and sum(c.isdigit() for c in cleaned) <= 1
+            and not _NOT_A_NAME.search(cleaned)
+            and not role(cleaned)
+        ):
+            name = cleaned
+            break
+    return {"name": name, "vat_id": vat_id}

@@ -8,6 +8,8 @@
     "schema_version",
     "status",
     "review",
+    "merchant",
+    "date",
     "decimal_places",
     "line_items",
     "adjustments",
@@ -286,6 +288,52 @@
         },
         "mean_word_confidence": {
           "type": "number"
+        }
+      }
+    },
+    "merchant": {
+      "description": "Who issued the receipt: the name printed at its top, and the Italian VAT number when one is printed and its check digit holds.",
+      "type": "object",
+      "required": [
+        "name",
+        "vat_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vat_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "date": {
+      "description": "When the receipt was issued: the day as YYYY-MM-DD and the time as HH:MM, each null when not printed or not read.",
+      "type": "object",
+      "required": [
+        "value",
+        "time"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "time": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },

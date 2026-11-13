@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import Any
 
 from quadra_core.pipeline.extract import Extraction
+from quadra_core.pipeline.header import date, merchant
 from quadra_core.pipeline.lines import Line
 from quadra_core.pipeline.review import item_for, reasons, status
 from quadra_core.pipeline.validate import Validation
@@ -41,6 +42,10 @@ def build(
         "schema_version": SCHEMA_VERSION,
         "status": status(extraction, found),
         "review": [asdict(r) for r in found],
+        "merchant": merchant(
+            lines, min((i.line_index for i in extraction.items), default=None)
+        ),
+        "date": date(lines),
         "decimal_places": extraction.fmt.places,
         "line_items": [
             {

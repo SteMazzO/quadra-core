@@ -202,6 +202,8 @@ def openprices(cache: Path, split: str) -> Iterator[Sample]:
             truth=Truth(
                 items=items,
                 total=_cents(first["proof_receipt_price_total"]),
+                # The chain as the map names it, or else the shop.
+                merchant=first["location_osm_brand"] or first["location_osm_name"],
                 date=str(first["proof_date"]) if first["proof_date"] else None,
                 partial=True,
             ),

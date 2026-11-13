@@ -8,6 +8,7 @@ wrote a currency's decimals.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
@@ -66,12 +67,30 @@ def quantity(text: str | None) -> Decimal | None:
         return None
 
 
+def _squash(text: str | None) -> str:
+    """Letters and digits only, lower case, accents off: 'Decò' is 'deco'."""
+    plain = unicodedata.normalize("NFKD", (text or "").casefold())
+    return "".join(c for c in plain if c.isalnum())
+
+
 def similarity(a: str | None, b: str | None) -> float:
     """How alike two names are, ignoring case, spacing and punctuation: 0 to 1."""
-    a, b = (
-        "".join(c for c in (text or "").casefold() if c.isalnum()) for text in (a, b)
-    )
+    a, b = _squash(a), _squash(b)
     return SequenceMatcher(None, a, b).ratio() if a and b else 0.0
+
+
+def same_shop(truth: str, predicted: str | None) -> bool:
+    """Whether a receipt's name is that shop: 'ESSELUNGA S.p.A.' is 'Esselunga'.
+
+    A map names the chain, a receipt the company or the branch, so either may
+    hold the other.
+    """
+    a, b = _squash(truth), _squash(predicted)
+    if not a or not b:
+        return False
+    return (
+        a in b or (len(b) >= 3 and b in a) or similarity(truth, predicted) >= NAME_MATCH
+    )
 
 
 @dataclass(slots=True)
@@ -143,7 +162,7 @@ def score(sample: Sample, document: dict[str, Any]) -> Outcome:
             outcome.fields[name] = got is not None and abs(got) == expected
     if truth.merchant is not None:
         merchant = (document.get("merchant") or {}).get("name")
-        outcome.fields["merchant"] = similarity(truth.merchant, merchant) >= NAME_MATCH
+        outcome.fields["merchant"] = same_shop(truth.merchant, merchant)
     if truth.date is not None:
         outcome.fields["date"] = (document.get("date") or {}).get("value") == truth.date
 
