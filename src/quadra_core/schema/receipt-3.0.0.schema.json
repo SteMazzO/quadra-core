@@ -14,6 +14,7 @@
     "line_items",
     "adjustments",
     "charges",
+    "payments",
     "totals",
     "warnings"
   ],
@@ -65,8 +66,7 @@
               "price_implausible",
               "quantity_unverified",
               "description_unreadable",
-              "discount_unconfirmed",
-              "line_removed"
+              "discount_unconfirmed"
             ]
           },
           "field": {
@@ -208,6 +208,31 @@
         }
       }
     },
+    "payments": {
+      "description": "How the receipt was paid, one entry per payment line.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "label",
+          "amount_minor",
+          "line_index"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "amount_minor": {
+            "$ref": "#/$defs/minor"
+          },
+          "line_index": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
     "totals": {
       "type": "object",
       "required": [
@@ -216,6 +241,9 @@
         "computed_total_minor",
         "total_minor",
         "total_source",
+        "total_confirmed",
+        "paid_minor",
+        "change_minor",
         "balanced",
         "delta_minor",
         "subtotal_minor",
@@ -247,6 +275,18 @@
             "none"
           ]
         },
+        "total_confirmed": {
+          "description": "Whether two readings agree on the total: the printed total and the payments, or a person typed it in.",
+          "type": "boolean"
+        },
+        "paid_minor": {
+          "description": "What the payment lines say was paid, change taken off.",
+          "$ref": "#/$defs/minor_or_null"
+        },
+        "change_minor": {
+          "description": "The change given back, 0 when none is printed.",
+          "$ref": "#/$defs/minor"
+        },
         "balanced": {
           "type": "boolean"
         },
@@ -272,19 +312,11 @@
       }
     },
     "ocr": {
+      "description": "What read the words: 'rapidocr' for a photo, absent when the words were handed in. The confidence is the mean over the lines, 0 to 100.",
       "type": "object",
       "properties": {
-        "engine_version": {
+        "engine": {
           "type": "string"
-        },
-        "psm": {
-          "type": "integer"
-        },
-        "preprocessing": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         },
         "mean_word_confidence": {
           "type": "number"

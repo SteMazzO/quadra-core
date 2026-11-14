@@ -1,4 +1,7 @@
-"""Turn Tesseract TSV into lines of words, and find the price column."""
+"""Turn OCR words into lines, and find the price column.
+
+The words come as TSV in the columns Tesseract writes, whatever engine read them.
+"""
 
 from __future__ import annotations
 
@@ -86,7 +89,7 @@ class Line:
 
 
 def load_tsv(tsv: str) -> list[Word]:
-    """Parse Tesseract TSV into words, skipping blank and structural rows."""
+    """Parse TSV into words, skipping blank and structural rows."""
     words: list[Word] = []
     # QUOTE_NONE, or a stray quote in receipt text swallows the rest of the row.
     reader = csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE)

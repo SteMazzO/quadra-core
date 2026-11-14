@@ -1,4 +1,4 @@
-"""Read a receipt photo or Tesseract TSV and print the receipt as JSON."""
+"""Read a receipt photo, or OCR words as TSV, and print the receipt as JSON."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from quadra_core.parse import IMAGE_SUFFIXES, parse_image, parse_tsv
-from quadra_core.pipeline.ocr import OcrError
+from quadra_core.pipeline.rapid import OcrError
 
 # The exit code carries the status, so scripts need not read the JSON.
 EXIT_OK, EXIT_REVIEW, EXIT_FAILED, EXIT_ERROR = 0, 1, 2, 3
@@ -50,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = ap.add_subparsers(dest="command", required=True)
 
-    parse = sub.add_parser("parse", help="read a receipt photo or Tesseract TSV")
+    parse = sub.add_parser("parse", help="read a receipt photo or OCR words as TSV")
     parse.add_argument(
         "path",
         nargs="?",

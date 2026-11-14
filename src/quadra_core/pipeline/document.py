@@ -86,6 +86,14 @@ def build(
             }
             for charge in extraction.charges
         ],
+        "payments": [
+            {
+                "label": payment.label,
+                "amount_minor": payment.amount_minor,
+                "line_index": payment.line_index,
+            }
+            for payment in extraction.payments
+        ],
         "totals": {
             "items_subtotal_minor": validation.items_subtotal_minor,
             "discounts_minor": sum(a.amount_minor for a in extraction.adjustments),
@@ -98,6 +106,9 @@ def build(
             "computed_total_minor": validation.computed_total_minor,
             "total_minor": validation.printed_total_minor,
             "total_source": validation.total_source,
+            "total_confirmed": validation.total_confirmed,
+            "paid_minor": extraction.settled_minor,
+            "change_minor": extraction.change_minor,
             "balanced": validation.balanced,
             "delta_minor": validation.delta_minor,
         },

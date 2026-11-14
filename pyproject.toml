@@ -11,10 +11,10 @@ requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Stefano Mazzoleni" }]
-keywords = ["receipt", "ocr", "tesseract", "parser", "supermarket", "budgeting"]
+keywords = ["receipt", "ocr", "rapidocr", "parser", "supermarket", "budgeting"]
 classifiers = [
     "Intended Audience :: Developers",
-    "Operating System :: POSIX :: Linux",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -30,6 +30,12 @@ Repository = "https://github.com/SteMazzO/quadra-core"
 Issues = "https://github.com/SteMazzO/quadra-core/issues"
 
 [project.optional-dependencies]
+# What reads the photo. Without it, parse_tsv still parses words from any OCR.
+rapidocr = [
+    "rapidocr>=3.10",
+    "onnxruntime",
+]
+
 [dependency-groups]
 dev = [
     "pre-commit",
@@ -40,11 +46,11 @@ test = [
     "pytest",
     "pytest-cov",
     "jsonschema",
+    "quadra-core[rapidocr]",
 ]
 bench = [
     "pyarrow",
-    "rapidocr>=3.10",
-    "onnxruntime",
+    "quadra-core[rapidocr]",
 ]
 
 [project.scripts]

@@ -1,13 +1,23 @@
-"""The RapidOCR reader: cutting its lines into the words the parser reads."""
+"""The RapidOCR reader: opening the photo, sizing it, cutting lines into words."""
 
 from __future__ import annotations
 
 import pytest
 
-from quadra_core import parse_tsv
+pytest.importorskip("PIL")
+
+from PIL import Image
+
+from quadra_core import parse_image, parse_tsv
 from quadra_core.pipeline.lines import load_tsv
-from quadra_core.pipeline.ocr import OcrError
-from quadra_core.pipeline.rapid import _engine, to_tsv
+from quadra_core.pipeline.rapid import (
+    LONG_SIDE,
+    OcrError,
+    _engine,
+    open_photo,
+    readings,
+    to_tsv,
+)
 
 
 def box(left, top, right, bottom, drop=0):
@@ -49,5 +59,83 @@ def test_a_missing_rapidocr_says_how_to_install_it(monkeypatch):
     monkeypatch.setitem(__import__("sys").modules, "rapidocr", None)
     _engine.cache_clear()
     with pytest.raises(OcrError, match="quadra-core\\[rapidocr\\]"):
-        _engine("small", "small", 2000, -1)
+        _engine("small", "small", -1)
     _engine.cache_clear()
+
+
+# --- opening the photo ---------------------------------------------------------
+
+
+def test_a_photo_is_turned_the_way_the_camera_was_held(tmp_path):
+    exif = Image.Exif()
+    exif[0x0112] = 6  # held upright: the sensor's rows run down the page
+    Image.new("RGB", (400, 300), "white").save(tmp_path / "side.jpg", exif=exif)
+    assert open_photo(tmp_path / "side.jpg").size == (300, 400)
+
+
+def test_a_photo_without_orientation_is_left_as_it_is(tmp_path):
+    Image.new("L", (400, 300), 255).save(tmp_path / "plain.png")
+    image = open_photo(tmp_path / "plain.png")
+    assert (image.size, image.mode) == ((400, 300), "RGB")
+
+
+# --- sizing it -------------------------------------------------------------------
+
+
+class Reader:
+    """An OCR engine that reads one line, as tall as it is told, and keeps count."""
+
+    def __init__(self, *heights: float):
+        self.heights = list(heights)
+        self.sizes: list[tuple[int, int]] = []
+
+    def __call__(self, image):
+        self.sizes.append(image.size)
+        height = self.heights[len(self.sizes) - 1]
+        return [("PANE 1,20", 0.99, box(10, 10, 200, 10 + height))]
+
+
+def test_the_second_reading_is_only_made_when_asked_for():
+    read = Reader(40, 56)
+    again = readings(Image.new("RGB", (1000, 1500)), read)
+    next(again)
+    assert read.sizes == [(1000, 1500)]
+    next(again)
+    assert read.sizes == [(1000, 1500), (1400, 2100)]
+    assert next(again, None) is None
+
+
+def test_a_large_photo_is_shrunk_and_its_boxes_come_back_in_its_own_pixels():
+    read = Reader(40)
+    lines = next(readings(Image.new("RGB", (2000, 4000)), read))
+    assert read.sizes == [(LONG_SIDE // 2, LONG_SIDE)]
+    assert lines[0][2][2] == [400, 100]  # bottom right, twice what was read
+
+
+def test_small_text_is_read_again_enlarged():
+    """Lines 15 pixels tall are read again three times the size, to be 45."""
+    read = Reader(15, 45)
+    _first, second = readings(Image.new("RGB", (400, 1200)), read)
+    assert read.sizes == [(400, 1200), (1200, 3600)]
+    assert second[0][2][2] == [pytest.approx(200 / 3), pytest.approx(55 / 3)]
+
+
+def test_large_text_is_read_again_shrunk():
+    read = Reader(135, 45)
+    list(readings(Image.new("RGB", (900, 1200)), read))
+    assert read.sizes == [(900, 1200), (300, 400)]
+
+
+def test_another_engine_can_read_the_photo(tmp_path):
+    def my_engine(image):
+        rows = ["PANE 1,20", "LATTE 0,99", "TOTALE 2,19"]
+        return [
+            (text, 0.99, box(0, 40 * i, 12 * len(text), 40 * i + 30))
+            for i, text in enumerate(rows)
+        ]
+
+    Image.new("RGB", (400, 300), "white").save(tmp_path / "blank.png")
+    result = parse_image(tmp_path / "blank.png", read=my_engine)
+    assert result.status == "ok"
+    assert result.document["ocr"]["engine"] == "my_engine"
+    assert result.image.size == (400, 300)

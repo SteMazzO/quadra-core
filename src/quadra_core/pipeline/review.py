@@ -71,8 +71,8 @@ def _total_reasons(
             Reason(
                 "total_unconfirmed",
                 "total",
-                f"The total {money(total)} was read only once, and prices were "
-                "adjusted to match it.",
+                f"The total {money(total)} was read only once, and an amount was "
+                "worked out from it.",
             )
         ]
     return []
@@ -83,16 +83,11 @@ def _item_reasons(extraction: Extraction, money) -> list[Reason]:
     for index, item in enumerate(extraction.items):
         price = money(item.line_total_minor)
         if "price_unconfirmed" in item.flags:
-            before = (
-                f"Read as {money(item.first_read_minor)}"
-                if item.first_read_minor is not None
-                else "The price was unreadable"
-            )
             out.append(
                 Reason(
                     "price_unconfirmed",
                     "price",
-                    f"{before}; {price} would make the receipt add up.",
+                    f"The price was half read; {price} would make the receipt add up.",
                     index,
                 )
             )
@@ -164,20 +159,11 @@ def reasons(
                 Reason(
                     "discount_unconfirmed",
                     "discount",
-                    f"The discount was unreadable; {money(adjustment.amount_minor)} "
+                    f"The discount was half read; {money(adjustment.amount_minor)} "
                     "would make the receipt add up.",
                     item_for(adjustment.line_index, extraction),
                 )
             )
-    for _line, price in sorted(extraction.removed.items()):
-        out.append(
-            Reason(
-                "line_removed",
-                "items",
-                f"A line with no name, priced {money(price)}, was taken for a "
-                "repeated price and left out.",
-            )
-        )
     return out
 
 

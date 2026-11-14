@@ -819,45 +819,58 @@ dependencies = [
     { name = "pillow" },
 ]
 
+[package.optional-dependencies]
+rapidocr = [
+    { name = "onnxruntime" },
+    { name = "rapidocr" },
+]
+
 [package.dev-dependencies]
 bench = [
-    { name = "onnxruntime" },
     { name = "pyarrow" },
-    { name = "rapidocr" },
+    { name = "quadra-core", extra = ["rapidocr"] },
 ]
 dev = [
     { name = "jsonschema" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "quadra-core", extra = ["rapidocr"] },
     { name = "ruff" },
 ]
 test = [
     { name = "jsonschema" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "quadra-core", extra = ["rapidocr"] },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pillow", specifier = ">=11" }]
+requires-dist = [
+    { name = "onnxruntime", marker = "extra == 'rapidocr'" },
+    { name = "pillow", specifier = ">=11" },
+    { name = "rapidocr", marker = "extra == 'rapidocr'", specifier = ">=3.10" },
+]
+provides-extras = ["rapidocr"]
 
 [package.metadata.requires-dev]
 bench = [
-    { name = "onnxruntime" },
     { name = "pyarrow" },
-    { name = "rapidocr", specifier = ">=3.10" },
+    { name = "quadra-core", extras = ["rapidocr"] },
 ]
 dev = [
     { name = "jsonschema" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "quadra-core", extras = ["rapidocr"] },
     { name = "ruff" },
 ]
 test = [
     { name = "jsonschema" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "quadra-core", extras = ["rapidocr"] },
 ]
 
 [[package]]

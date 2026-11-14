@@ -219,6 +219,11 @@ def test_the_amount_paid_is_not_a_second_payment():
     assert document["status"] == "ok"
     assert document["totals"]["total_minor"] == 588
     assert document["totals"]["subtotal_minor"] == 588
+    assert document["totals"]["paid_minor"] == 588
+    assert document["totals"]["total_confirmed"]
+    assert [(p["label"], p["amount_minor"]) for p in document["payments"]] == [
+        ("Pagamento elettronico", 588)
+    ]
     assert not document["warnings"]
 
 
@@ -352,6 +357,25 @@ def test_digits_that_do_not_end_the_missing_amount_complete_nothing():
     document = receipt(*HALF_READ, "TOTALE EURO | 7,99", "PAGAMENTO CARTA | 7,99")
     assert document["status"] == "review"
     assert not document["totals"]["balanced"]
+
+
+@pytest.mark.parametrize(
+    ("rounding", "paid"),
+    [
+        ("Arrotondamento | -0,02", ("Pagamento contante | 10,00",)),
+        ("ROUNDING | 0.02-", ("CASH | 20.00", "CHANGE | 10.00")),
+        # The rounded sum itself on the rounding line.
+        ("ROUNDING | 10.00", ("CASH | 20.00", "CHANGE | 10.00")),
+    ],
+)
+def test_cash_rounding_printed_under_the_total_gives_what_was_paid(rounding, paid):
+    document = receipt("PANE | 4,02", "LATTE | 6,00", "TOTALE | 10,02", rounding, *paid)
+    assert document["status"] == "ok"
+    assert document["totals"]["total_minor"] == 1000
+    assert document["totals"]["subtotal_minor"] == 1002
+    assert [(c["kind"], c["amount_minor"]) for c in document["charges"]] == [
+        ("rounding", -2)
+    ]
 
 
 def test_the_time_beside_the_date_is_not_a_price():

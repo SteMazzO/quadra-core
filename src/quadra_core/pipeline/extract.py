@@ -43,8 +43,6 @@ class LineItem:
     line_index: int
     bbox: tuple[int, int, int, int]
     flags: list[str] = field(default_factory=list)
-    # The price the first reading gave, when the re-read replaced it.
-    first_read_minor: int | None = None
     # Whether the name was printed on the line beside the price, not on it.
     borrowed_name: bool = False
 
@@ -56,7 +54,7 @@ class Adjustment:
     label: str
     amount_minor: int
     line_index: int
-    # Set when the re-read suggested the amount but could not be sure of it.
+    # Set when the amount was worked out from the total, which was read only once.
     unconfirmed: bool = False
 
 
@@ -74,6 +72,15 @@ class Charge:
 
 
 @dataclass(slots=True)
+class Payment:
+    """One way the receipt was paid: 'Pagamento elettronico', 'CASH'."""
+
+    label: str
+    amount_minor: int
+    line_index: int
+
+
+@dataclass(slots=True)
 class Extraction:
     """Everything pulled off one receipt."""
 
@@ -87,27 +94,24 @@ class Extraction:
     printed_total_minor: int | None = None
     # Set when a person typed the total in; nothing downstream may overrule it.
     printed_total_supplied: bool = False
-    payments_minor: list[int] = field(default_factory=list)
+    payments: list[Payment] = field(default_factory=list)
     change_minor: int = 0
     # 'Importo pagato': what was paid in all, change already taken off.
     paid_minor: int | None = None
     warnings: list[str] = field(default_factory=list)
+    # Lines that looked like products but had no readable price.
+    skipped_lines: list[int] = field(default_factory=list)
+    # Where the tax letters sit, as a fraction of the text width, if found.
+    vat_column: float | None = None
 
     @property
     def settled_minor(self) -> int | None:
         """What the payment lines say the receipt came to, or None without any."""
         if self.paid_minor is not None:
             return self.paid_minor
-        if self.payments_minor:
-            return sum(self.payments_minor) - self.change_minor
+        if self.payments:
+            return sum(p.amount_minor for p in self.payments) - self.change_minor
         return None
-
-    # Lines that looked like products but had no readable price.
-    skipped_lines: list[int] = field(default_factory=list)
-    # Line index -> price of nameless lines the re-read dropped as a repeated price.
-    removed: dict[int, int] = field(default_factory=dict)
-    # Where the tax letters sit, as a fraction of the text width, if found.
-    vat_column: float | None = None
 
 
 # OCR often splits a price at the separator ('0,' '48-S'). Join halves closer than
@@ -551,7 +555,7 @@ def _footer(lines: list[Line], fmt: Format, out: Extraction) -> None:
     ]
     final = totals[-1] if totals else None
 
-    late_tax: list[Charge] = []
+    late: list[Charge] = []  # tax and rounding printed under the total
     for index, (kind, amount, line) in enumerate(labelled):
         before_total = final is None or index < final
         if kind == "total" and index == final:
@@ -566,28 +570,51 @@ def _footer(lines: list[Line], fmt: Format, out: Extraction) -> None:
         elif kind in _CHARGES and before_total:
             signed = -abs(amount) if kind == "discount" else amount
             out.charges.append(Charge(kind, line.text, signed, line.index))
-        elif kind == "tax":
+        elif kind in {"tax", "rounding"}:
             # Tax printed under the total is a breakdown of it, as a rule.
-            out.tax_breakdown_minor += abs(amount)
-            late_tax.append(Charge(kind, line.text, abs(amount), line.index))
+            out.tax_breakdown_minor += abs(amount) if kind == "tax" else 0
+            late.append(Charge(kind, line.text, amount, line.index))
         elif kind == "paid" and out.paid_minor is None:
             out.paid_minor = abs(amount)
         elif kind == "payment" and index >= paying and out.paid_minor is None:
             # Payments listed after the amount paid only break it down again.
-            out.payments_minor.append(abs(amount))
+            label = [w.text for w in line.words if parse_amount(w.text, fmt) is None]
+            out.payments.append(Payment(" ".join(label), abs(amount), line.index))
         elif kind == "change":
             out.change_minor = abs(amount)
+    _paid_on_top(out, late)
 
-    # 'TOTAL', the tax, then that much more paid: the total was the sum before tax.
+
+def _paid_on_top(out: Extraction, late: list[Charge]) -> None:
+    """Add what is printed under the total, when that much more was paid.
+
+    'TOTAL', the tax, then the sum of the two paid: the total was before tax.
+    Or the total, then a line with the cents it is rounded by or with the
+    rounded sum, which is what was paid.
+    """
     printed, settled = out.printed_total_minor, out.settled_minor
-    if (
-        out.tax_breakdown_minor
-        and None not in {printed, settled}
-        and printed + out.tax_breakdown_minor == settled
-    ):
-        out.charges += late_tax
-        out.subtotal_minor = out.subtotal_minor or printed
-        out.printed_total_minor, out.tax_breakdown_minor = settled, 0
+    if None in {printed, settled} or printed == settled:
+        return
+    gap = settled - printed
+    tax = [c for c in late if c.kind == "tax"]
+    rounding = [
+        c
+        for c in late
+        if c.kind == "rounding" and abs(c.amount_minor) in {abs(gap), settled}
+    ]
+    if tax and sum(abs(c.amount_minor) for c in tax) == gap:
+        added = [
+            Charge(c.kind, c.label, abs(c.amount_minor), c.line_index) for c in tax
+        ]
+        out.tax_breakdown_minor = 0
+    elif rounding:
+        first = rounding[0]
+        added = [Charge(first.kind, first.label, gap, first.line_index)]
+    else:
+        return
+    out.charges += added
+    out.subtotal_minor = out.subtotal_minor or printed
+    out.printed_total_minor = settled
 
 
 def _without_currency(line: Line, fmt: Format) -> Line:
@@ -695,7 +722,7 @@ def _read_rows(
         (l.index for l in unpriced if l.index < first_row and is_heading(l.text)),
         default=first_row,
     )
-    # Lines with a name and no price get a second reading, and a mention in review.
+    # Lines with a name and no price are where a missing amount most likely is.
     out.skipped_lines = [
         line.index
         for line in unpriced

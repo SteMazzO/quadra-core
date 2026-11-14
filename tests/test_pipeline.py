@@ -7,7 +7,7 @@ import json
 import pytest
 
 from quadra_core import parse_tsv
-from quadra_core.pipeline.extract import extract
+from quadra_core.pipeline.extract import Payment, extract
 from quadra_core.pipeline.lines import drop_speckle, group_lines, load_tsv
 from quadra_core.pipeline.review import reasons, status
 from quadra_core.pipeline.validate import validate
@@ -126,7 +126,7 @@ def _extraction(items_total: int, printed: int, payments: list[int]):
     ex.items[0].unit_price_minor = items_total
     ex.adjustments = []
     ex.printed_total_minor = printed
-    ex.payments_minor = payments
+    ex.payments = [Payment("CARTA", p, 0) for p in payments]
     ex.change_minor = 0
     return ex
 

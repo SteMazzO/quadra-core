@@ -1,21 +1,15 @@
-"""Photo or Tesseract TSV in, receipt document out."""
+"""Photo or OCR words in, receipt document out."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from quadra_core.pipeline import recheck
+from quadra_core.pipeline import rapid
 from quadra_core.pipeline.document import build
 from quadra_core.pipeline.extract import extract
-from quadra_core.pipeline.lines import (
-    drop_speckle,
-    group_lines,
-    load_tsv,
-    median_glyph_height,
-)
+from quadra_core.pipeline.lines import drop_speckle, group_lines, load_tsv
 from quadra_core.pipeline.mend import mend
 from quadra_core.pipeline.validate import validate
 
@@ -37,17 +31,13 @@ class Result:
 
 
 def parse_tsv(
-    tsv: str,
-    *,
-    total: int | None = None,
-    image: Any = None,
-    ocr: dict[str, Any] | None = None,
+    tsv: str, *, total: int | None = None, ocr: dict[str, Any] | None = None
 ) -> Result:
-    """Turn Tesseract TSV into a receipt. Never raises on a hard-to-read receipt.
+    """Turn OCR words into a receipt. Never raises on a hard-to-read receipt.
 
-    `total` is the receipt total in minor units, for when a person has read it.
-    `image`, the image the TSV came from, lets an unbalanced receipt have its
-    price column read again.
+    The words come as TSV with the columns Tesseract writes: left, top, width,
+    height, conf and text. `total` is the receipt total in minor units, for
+    when a person has read it.
     """
     if total is not None and total <= 0:
         raise ValueError(f"total must be positive minor units, got {total}")
@@ -63,28 +53,10 @@ def parse_tsv(
     if not validation.balanced and mend(extraction, validation, lines):
         validation = validate(extraction)
 
-    if image is not None and not validation.balanced:
-        repair = recheck.repair(extraction, validation, image, lines)
-        if repair is not None:
-            recheck.apply(extraction, repair, lines)
-            # Validate again from scratch, so the checks see the new prices.
-            validation = validate(extraction)
-
     document = build(
-        lines=lines,
-        extraction=extraction,
-        validation=validation,
-        ocr_meta=ocr or {},
+        lines=lines, extraction=extraction, validation=validation, ocr_meta=ocr or {}
     )
-    return Result(document, tsv, image)
-
-
-# Below this glyph height Tesseract starts losing lines, so read again enlarged.
-SMALL_GLYPH = 26
-COMFORTABLE_GLYPH = 30
-
-# A finer flat field, as a fraction of the photo's width, for creased paper.
-FINE_FLAT_FIELD = 0.025
+    return Result(document, tsv)
 
 
 def _rank(document: dict[str, Any]) -> tuple:
@@ -108,53 +80,26 @@ def _settled(document: dict[str, Any]) -> bool:
     )
 
 
-def _readings(path: Path) -> Iterator[tuple[str, Any, dict[str, Any]]]:
-    """Read a photo several ways, cheapest first: (tsv, image, ocr metadata)."""
-    from PIL import Image  # noqa: PLC0415 - the parsing core runs without Pillow
-
-    from quadra_core.pipeline.ocr import run  # noqa: PLC0415
-    from quadra_core.pipeline.preprocess import preprocess  # noqa: PLC0415
-
-    def read(image, steps):
-        result = run(image, psm=4)
-        meta = {
-            "engine_version": result.engine_version,
-            "psm": result.psm,
-            "preprocessing": steps,
-        }
-        return result.tsv, image, meta
-
-    image, report = preprocess(path)
-    tsv, image, meta = read(image, report.steps)
-    yield tsv, image, meta
-
-    # Small text: read the same image again, enlarged.
-    glyph = median_glyph_height(drop_speckle(load_tsv(tsv)))
-    if glyph and glyph < SMALL_GLYPH:
-        scale = COMFORTABLE_GLYPH / glyph
-        bigger = image.resize(
-            (round(image.width * scale), round(image.height * scale)),
-            Image.Resampling.LANCZOS,
-        )
-        yield read(bigger, [*report.steps, f"enlarge x{scale:.2f}"])
-
-    # Creased paper: even out the lighting over a smaller area.
-    fine, fine_report = preprocess(path, flat_field_scale=FINE_FLAT_FIELD)
-    yield read(fine, fine_report.steps)
-
-
-def parse_image(path: str | Path, *, total: int | None = None) -> Result:
+def parse_image(
+    path: str | Path, *, total: int | None = None, read: rapid.Reader | None = None
+) -> Result:
     """Read a receipt photo. Never raises on a hard-to-read receipt.
 
-    If the first reading does not add up, the photo is read again in other ways
-    and the best reading is kept.
+    If the first reading does not add up, the photo is read once more at
+    another size and the better reading is kept.
+
+    `read` swaps the OCR engine: a function taking an upright RGB image and
+    returning its lines of text as (text, score from 0 to 1, four corners
+    clockwise from the top left). The default is RapidOCR.
     """
+    image = rapid.open_photo(Path(path))
+    meta = {"engine": "rapidocr" if read is None else getattr(read, "__name__", "")}
     best: Result | None = None
-    for tsv, image, meta in _readings(Path(path)):
-        result = parse_tsv(tsv, total=total, image=image, ocr=meta)
+    for lines in rapid.readings(image, read or rapid.read_lines):
+        result = parse_tsv(rapid.to_tsv(lines), total=total, ocr=meta)
         if best is None or _rank(result.document) > _rank(best.document):
             best = result
         if _settled(best.document):
             break
     assert best is not None  # the first reading always yields
-    return best
+    return Result(best.document, best.tsv, image)

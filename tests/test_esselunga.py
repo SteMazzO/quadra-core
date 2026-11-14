@@ -7,9 +7,9 @@ from decimal import Decimal
 
 import pytest
 
-from quadra_core.pipeline import recheck
 from quadra_core.pipeline.extract import (
     LineItem,
+    Payment,
     _attach,
     extract,
     strip_noise,
@@ -141,7 +141,7 @@ def test_real_photograph_recovers_the_total_from_the_payment_lines():
     """The printed total is unreadable, but the payments add up to it."""
     ex, v = run("esselunga_photo")
     assert ex.printed_total_minor is None, "fixture no longer exercises the fallback"
-    assert ex.payments_minor == [4, 950, 1690]
+    assert [p.amount_minor for p in ex.payments] == [4, 950, 1690]
     assert v.total_source == "payments"
     assert v.printed_total_minor == RECEIPT_B_TOTAL
     assert v.balanced and v.delta_minor == 0
@@ -158,7 +158,7 @@ def test_change_is_subtracted_from_amounts_tendered():
     """On a cash sale the payments exceed the total by exactly the change given."""
     ex, _ = run("esselunga_photo")
     ex.change_minor = 500
-    ex.payments_minor = [*ex.payments_minor, 500]
+    ex.payments = [*ex.payments, Payment("CONTANTI", 500, 0)]
     v = validate(ex)
     assert v.printed_total_minor == RECEIPT_B_TOTAL, "change was not netted off"
 
@@ -173,7 +173,7 @@ def test_printed_total_wins_when_both_are_readable():
 
 def test_a_misread_payment_loses_to_the_items_and_the_printed_total():
     ex, _ = run("esselunga_b")
-    ex.payments_minor = [9999]
+    ex.payments = [Payment("CARTA", 9999, 0)]
     v = validate(ex)
     assert "payment_misread:9999" in v.warnings
     assert v.total_confirmed and v.balanced
@@ -181,7 +181,7 @@ def test_a_misread_payment_loses_to_the_items_and_the_printed_total():
 
 def test_totals_that_nothing_can_reconcile_go_to_review():
     ex, _ = run("esselunga_b")
-    ex.payments_minor = [9999]
+    ex.payments = [Payment("CARTA", 9999, 0)]
     ex.items[0].line_total_minor += 1
     v = validate(ex)
     assert v.total_disputed
@@ -407,7 +407,7 @@ def test_that_receipt_still_finds_its_total_through_the_payments():
     _, validation = run("esselunga_photo_no_header")
     assert validation.printed_total_minor == 2554
     assert validation.total_source == "payments"
-    # Short by a bag whose price only the price-column re-read can recover.
+    # Short by a bag whose price was not read.
     assert validation.delta_minor == -10
 
 
@@ -460,83 +460,7 @@ def test_crease_junk_is_stripped_from_the_end_of_a_description():
 
 # --- the same photograph, with its rows merged over the crease --------------
 # The photo behind esselunga_photo_curled, read by Tesseract 5.3.4, which merges
-# price rows over the crease. MERGED_ROWS_READINGS is what the column re-read saw.
-
-MERGED_ROWS_READINGS = {
-    7: [169, 169, 169],
-    9: [-51, -51, -51],
-    11: [213, 213, 213],
-    13: [178, 178, 178],
-    14: [169, 169, 169],
-    15: [51, -51, -51],
-    16: [89, 89, 89],
-    17: [499, 499, 499],
-    18: [74, 74, 74],
-    19: [239, 7239, 7239],
-    20: [-48, -48, -48],
-    21: [299, 299, 299],
-    22: [239, 239, 239],
-    24: [529, 529, 529],
-    25: [529, 529, 529],
-    28: [518, 518, 518],
-    32: [596, 596, 596],
-    33: [233, 233, 233],
-    34: [1996, 1996, 1996],
-    35: [619, 619, 619],
-    36: [1178, 1178, 1178],
-    37: [399, 399, 399],
-    38: [474, 474, 474],
-    39: [269, 269, 269],
-    40: [656, 555, 555],
-    41: [488, 488, 488],
-    42: [543, 643, 543],
-    43: [238, 238, 238],
-    44: [365, 365, 365],
-    45: [82, 82, 82],
-    46: [188, 188, 188],
-    47: [276, 276],
-    48: [262, 262, 262],
-    49: [580, 580, 580],
-    50: [208, 208, 208],
-    51: [261, 261, 261],
-}
-
-CREASED_ITEMS = [
-    169,
-    213,
-    178,
-    169,
-    89,
-    499,
-    74,
-    239,
-    299,
-    239,
-    529,
-    529,
-    518,
-    596,
-    233,
-    1996,
-    619,
-    1178,
-    399,
-    474,
-    269,
-    555,
-    488,
-    543,
-    238,
-    365,
-    82,
-    188,
-    276,
-    262,
-    580,
-    208,
-    261,
-]
-CREASED_DISCOUNTS = [-529, -78, -51, -51, -48, -48, -44]
+# price rows over the crease.
 
 
 def merged_rows() -> tuple:
@@ -559,41 +483,6 @@ def test_a_number_split_at_its_comma_is_joined_across_a_wider_gap():
     """'0,' and '48-S' are joined even 15px apart."""
     _, ex = merged_rows()
     assert -48 in [a.amount_minor for a in ex.adjustments]
-
-
-def test_merged_rows_are_recovered_from_the_price_column(monkeypatch):
-    lines, ex = merged_rows()
-    first = validate(ex)
-    assert not first.balanced, "fixture no longer exercises the recovery"
-
-    readings = {int(k): v for k, v in MERGED_ROWS_READINGS.items()}
-    monkeypatch.setattr(recheck, "second_opinion", lambda *a, **k: readings)
-    result = recheck.repair(ex, first, object(), lines)
-    assert result is not None
-    recheck.apply(ex, result, lines)
-
-    v = validate(ex)
-    assert v.balanced, f"delta {v.delta_minor}"
-    assert [i.line_total_minor for i in ex.items] == CREASED_ITEMS
-    assert sorted(a.amount_minor for a in ex.adjustments) == CREASED_DISCOUNTS
-    # Only the specks read off the crease are left without a price.
-    assert [lines[i].text for i in ex.skipped_lines] == ["i sai"]
-
-
-def test_recovered_lines_are_named_without_the_price_that_failed(monkeypatch):
-    lines, ex = merged_rows()
-    readings = {int(k): v for k, v in MERGED_ROWS_READINGS.items()}
-    monkeypatch.setattr(recheck, "second_opinion", lambda *a, **k: readings)
-    result = recheck.repair(ex, validate(ex), object(), lines)
-    recheck.apply(ex, result, lines)
-
-    recovered = [i for i in ex.items if "line_recovered" in i.flags]
-    # The other three recovered lines are discounts.
-    assert len(recovered) == 7
-    assert "YOGA NETT.ALBICOCCAIL" in [i.description for i in recovered]
-    assert "OLIVA FBERIO LT 0,75" in [i.description for i in recovered]
-    assert all(i.vat_code for i in recovered)
-    assert "SCONTO FIDATY 30%" in [a.label for a in ex.adjustments]
 
 
 def _priced(line_index: int, total: int) -> LineItem:
