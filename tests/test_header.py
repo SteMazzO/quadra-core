@@ -25,6 +25,10 @@ def lines(*texts: str) -> list[Line]:
         ("24-02-202618:24", "2026-02-24", "18:24"),
         ("2026-02-24", "2026-02-24", None),
         ("1.6.22", "2022-06-01", None),
+        ("25 MAR 2018 18:32", "2018-03-25", "18:32"),
+        ("Mar 25, 2018", "2018-03-25", None),
+        ("26 Ago 2026", "2026-08-26", None),
+        ("03-Dicembre-24", "2024-12-03", None),
     ],
 )
 def test_dates_as_receipts_print_them(printed, day, time):
@@ -43,6 +47,10 @@ def test_a_month_past_twelve_shows_the_month_is_printed_first():
 def test_a_street_number_does_not_turn_the_date_round():
     found = date(lines("Via Cumiana, 8/14/16", "01/10/2026 19:17"))
     assert found["value"] == "2026-10-01"
+
+
+def test_a_dish_is_not_a_month():
+    assert date(lines("2 MARGHERITA 12,00", "1 MARE 18"))["value"] is None
 
 
 def test_no_date_printed():

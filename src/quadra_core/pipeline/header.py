@@ -13,6 +13,26 @@ from quadra_core.pipeline.lines import Line
 # them. A year glued to the time, '24-02-202618:24', still ends after 4 digits.
 _DAY_MONTH = re.compile(r"(?<!\d)(\d{1,2})([/.-])(\d{1,2})\2(20\d{2}|\d{2})")
 _YEAR_FIRST = re.compile(r"(?<!\d)(20\d{2})([/.-])(\d{1,2})\2(\d{1,2})(?!\d)")
+# The month as a word, in English or Italian: '25 MAR 2018', 'Mar 25, 2018',
+# '26 Ago 2026'. Its first three letters name it; the two languages are listed
+# a year apart. Only a month's whole name or those three letters count, and no
+# price may follow: '2 MARGHERITA 12,00' is two pizzas.
+_MONTHS = (
+    *("january", "february", "march", "april", "may", "june", "july", "august"),
+    *("september", "october", "november", "december"),
+    *("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio"),
+    *("agosto", "settembre", "ottobre", "novembre", "dicembre"),
+)
+_MONTH = "(?P<month>" + "|".join(f"{m[:3]}(?:{m[3:]})?" for m in _MONTHS) + ")"
+_DAY_NAME = re.compile(
+    rf"(?<!\d)(?P<day>\d{{1,2}})[\s./-]{{0,2}}{_MONTH}[\s.,/-]{{0,2}}"
+    r"(?P<year>20\d{2}|\d{2})(?![\d.,]\d|\d)",
+    re.IGNORECASE,
+)
+_NAME_DAY = re.compile(
+    rf"\b{_MONTH}[\s.]{{0,2}}(?P<day>\d{{1,2}})[\s,]{{1,3}}(?P<year>20\d{{2}})(?!\d)",
+    re.IGNORECASE,
+)
 # The time printed after it: '12:10', '13.57'.
 _TIME = re.compile(r"\W{0,3}([01]?\d|2[0-3])[:.]([0-5]\d)(?!\d)")
 
@@ -26,9 +46,12 @@ _VAT_ID = re.compile(
 _BODY = re.compile(r"documento|commerciale|vendita|prestazione", re.IGNORECASE)
 # Header lines that are not the shop's name.
 _NOT_A_NAME = re.compile(
-    r"non fiscale|scontrino|www\.|\.it\b|^(?:via|viale|piazza|corso|tel)\b",
+    r"non fiscale|scontrino|www\.|\.it\b|\bcopy\b"
+    r"|^(?:via|viale|piazza|corso|tel|receipt|invoice)\b",
     re.IGNORECASE,
 )
+# A company's registration number behind its name: '99 SPEED MART S/B (519537-X)'.
+_REGISTRATION = re.compile(r"\([^)]*\d[^)]*\)?\s*$")
 # How many lines down the shop's name may be printed.
 _NAME_REACH = 8
 
@@ -59,6 +82,14 @@ def date(lines: list[Line]) -> dict[str, str | None]:
             first, _, second, year = match.groups()
             full = int(year) + (2000 if len(year) == 2 else 0)
             loose.append((full, int(first), int(second), _time(text, match.end())))
+        for pattern in (_DAY_NAME, _NAME_DAY):
+            for match in pattern.finditer(text):
+                prefix = match["month"][:3].lower()
+                named = next(i for i, m in enumerate(_MONTHS) if m[:3] == prefix)
+                full = int(match["year"]) + (2000 if len(match["year"]) == 2 else 0)
+                found.append(
+                    (full, named % 12 + 1, int(match["day"]), _time(text, match.end()))
+                )
     # Only a date with its time can say the month comes first: '8/14/16' is
     # also a street number.
     witnesses = [d for d in loose if d[3]] or loose
@@ -113,14 +144,17 @@ def merchant(lines: list[Line], first_item: int | None) -> dict[str, str | None]
     for line in lines[
         : min(_NAME_REACH, len(lines) if first_item is None else first_item)
     ]:
-        cleaned = line.text.strip(" *-=_,:;|'\"\N{BLACK STAR}")
+        cleaned = _REGISTRATION.sub("", line.text).strip(" *-=_,:;|'\"\N{BLACK STAR}")
         # Below the document's title or the column headings there is no name.
         if _BODY.search(cleaned) or is_heading(cleaned):
             break
+        letters = sum(c.isalpha() for c in cleaned)
+        digits = sum(c.isdigit() for c in cleaned)
         if (
-            sum(c.isalpha() for c in cleaned) >= 2
-            # An address, a phone number or a product has figures in it.
-            and sum(c.isdigit() for c in cleaned) <= 1
+            # An address, a phone number or a product has figures in it; a
+            # name has few, as in '99 SPEED MART'.
+            letters >= max(2, 4 * digits)
+            and digits <= 2
             and not _NOT_A_NAME.search(cleaned)
             and not role(cleaned)
         ):
