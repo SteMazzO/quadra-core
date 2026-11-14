@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import urllib.request
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -210,8 +211,57 @@ def openprices(cache: Path, split: str) -> Iterator[Sample]:
         )
 
 
+# How SROIE's annotators copied dates off the receipts.
+_DATE_FORMATS = (
+    *("%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d/%m/%y", "%d-%m-%y", "%d.%m.%y"),
+    *("%Y-%m-%d", "%Y/%m/%d", "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%d %b %y"),
+    *("%d-%b-%y", "%b %d, %Y", "%B %d, %Y", "%d%b%Y", "%d %b, %Y"),
+)
+
+
+def _any_date(text: str | None) -> str | None:
+    """Turn an annotated date in any of those forms into ISO, or None if in none."""
+    for form in _DATE_FORMATS:
+        try:
+            return datetime.strptime((text or "").strip(), form).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+def sroie(cache: Path, split: str) -> Iterator[Sample]:
+    """Yield the scanned receipts of one SROIE split, 'train' or 'test'.
+
+    ICDAR 2019 SROIE (CC BY 4.0, mirrored as jsdnrs/ICDAR2019-SROIE): Malaysian
+    shop receipts with the company, the date and the total annotated, and each
+    line of text transcribed with its box.
+    """
+    import pyarrow.parquet as pq  # noqa: PLC0415
+
+    name = f"{split}-00000-of-00001.parquet"
+    url = f"{HUB}/jsdnrs/ICDAR2019-SROIE/resolve/main/data/{name}"
+    for row in pq.read_table(_fetch(url, cache / "sroie" / name)).to_pylist():
+        entities = row["entities"]
+        yield Sample(
+            id=f"sroie-{row['key']}",
+            image=row["image"]["bytes"],
+            words=[
+                (text, left, top, right - left, bottom - top)
+                for text, (left, top, right, bottom) in zip(
+                    row["words"], row["bboxes"], strict=True
+                )
+            ],
+            truth=Truth(
+                total=digits(entities.get("total")),
+                merchant=entities.get("company"),
+                date=_any_date(entities.get("date")),
+            ),
+        )
+
+
 DATASETS: dict[str, Callable[[Path, str], Iterator[Sample]]] = {
     "cord": cord,
     "openprices": openprices,
+    "sroie": sroie,
     "synthetic": synthetic,
 }

@@ -160,6 +160,16 @@ def score(sample: Sample, document: dict[str, Any]) -> Outcome:
     ):
         if expected is not None:
             outcome.fields[name] = got is not None and abs(got) == expected
+    # Where cash is rounded to five cents, annotators copied the total now from
+    # before the rounding and now from after it: either is the receipt's total.
+    rounding = sum(
+        charge["amount_minor"]
+        for charge in document["charges"]
+        if charge["kind"] == "rounding" and charge["applied"]
+    )
+    if rounding and truth.total is not None and totals["total_minor"] is not None:
+        before = abs(totals["total_minor"] - rounding)
+        outcome.fields["total"] = outcome.fields["total"] or before == truth.total
     if truth.merchant is not None:
         merchant = (document.get("merchant") or {}).get("name")
         outcome.fields["merchant"] = same_shop(truth.merchant, merchant)
