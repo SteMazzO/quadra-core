@@ -7,11 +7,10 @@ field, pointing at the item it concerns, so a person checks those fields only.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from quadra_core.pipeline.extract import Extraction, name_words
+from quadra_core.pipeline.extract import NAMED, Extraction, name_words
 from quadra_core.pipeline.lines import Line, text_block
 from quadra_core.pipeline.money import format_minor
 from quadra_core.pipeline.validate import Validation
@@ -25,10 +24,6 @@ class Reason:
     field: str  # "total" | "items" | "price" | "quantity" | "description" | "discount"
     message: str
     item: int | None = None  # index into line_items, when the reason is about one
-
-
-# A line worth pointing a person at has a name: two letters in a row.
-_NAMED = re.compile(r"[^\W\d_]{2,}")
 
 
 def item_for(line_index: int, extraction: Extraction) -> int | None:
@@ -133,7 +128,8 @@ def _missing_prices(extraction: Extraction, lines: Sequence[Line]) -> list[Reaso
         # The name alone: the unreadable price is noise to a person.
         words = name_words(line.words, block, extraction.vat_column)
         name = " ".join(w.text for w in words)
-        if _NAMED.search(name):
+        # A line worth pointing a person at has a name.
+        if NAMED.search(name):
             out.append(Reason("price_missing", "price", f"No price read for “{name}”."))
     return out
 

@@ -29,9 +29,10 @@ _MIN_DIGITS = 2
 
 def mend(extraction: Extraction, validation: Validation, lines: list[Line]) -> bool:
     """Give the one half-read line the amount the total is missing; say if done."""
-    if validation.printed_total_minor is None or validation.total_disputed:
+    # Nothing is missing, or there is no total that can be trusted to say what.
+    if not validation.delta_minor or validation.total_disputed:
         return False
-    need = -(validation.delta_minor or 0)
+    need = -validation.delta_minor
     wanted = str(abs(need))
     by_index = {line.index: line for line in lines}
     found = []
@@ -43,8 +44,7 @@ def mend(extraction: Extraction, validation: Validation, lines: list[Line]) -> b
         digits = "".join(c for c in line.words[-1].text if c.isdigit())
         # The line has to be of the kind that is missing, and to end as it does.
         if (
-            need
-            and discount == (need < 0)
+            discount == (need < 0)
             and len(digits) >= _MIN_DIGITS
             and wanted.endswith(digits)
             and wanted != digits
@@ -73,12 +73,7 @@ def mend(extraction: Extraction, validation: Validation, lines: list[Line]) -> b
                 vat_code=None,
                 confidence=description_confidence(words) if words else 0.0,
                 line_index=line.index,
-                bbox=(
-                    line.left,
-                    line.top,
-                    line.right - line.left,
-                    line.bottom - line.top,
-                ),
+                bbox=line.bbox,
                 flags=["line_recovered"] + ([] if sure else ["price_unconfirmed"]),
             )
         )

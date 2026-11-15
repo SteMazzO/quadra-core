@@ -155,7 +155,7 @@ def test_printed_total_still_wins_when_nothing_corroborates_it():
 def test_validating_twice_does_not_stack_flags():
     """parse_tsv validates again after a repair, on the same extraction."""
     ex, _ = run("synthetic_clean")
-    ex.items[0].unit_price_minor = None  # make one check fail
+    ex.items[0].unit_price_minor += 500  # make one check fail
     first = validate(ex)
     second = validate(ex)
     assert ex.items[0].flags.count("quantity_unverified") == 1

@@ -126,7 +126,7 @@
             "pattern": "^\\d+(\\.\\d+)?$"
           },
           "unit_price_minor": {
-            "$ref": "#/$defs/minor_or_null"
+            "$ref": "#/$defs/minor"
           },
           "line_total_minor": {
             "$ref": "#/$defs/minor"

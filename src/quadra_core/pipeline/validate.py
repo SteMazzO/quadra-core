@@ -49,8 +49,6 @@ class Validation:
 def quantity_problem(item: LineItem) -> str | None:
     """Say why an item's quantity can't be trusted, or None if it can."""
     q = item.quantity
-    if item.unit_price_minor is None:
-        return "incomplete line"
     if q <= 0 or q > MAX_QUANTITY:
         return f"out of range: {q}"
     # A unit price printed to a tenth of a cent is kept to the cent: allow for it.

@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
+from typing import NamedTuple
 
 from quadra_core.pipeline.lexicon import is_heading, role
 from quadra_core.pipeline.lines import (
@@ -36,7 +37,7 @@ class LineItem:
     description: str
     quantity: Decimal
     quantity_source: str  # "parsed" | "reconstructed" | "modifier" | "implicit"
-    unit_price_minor: int | None
+    unit_price_minor: int
     line_total_minor: int
     vat_code: str | None
     confidence: float
@@ -60,7 +61,7 @@ class Adjustment:
 
 @dataclass(slots=True)
 class Charge:
-    """An amount printed between the items and the total: tax, service, rounding."""
+    """An amount printed around the total: tax, service, a discount, rounding."""
 
     kind: str  # "tax" | "service" | "discount" | "rounding"
     label: str
@@ -143,12 +144,18 @@ _MODIFIER = re.compile(
     r"\W*(?:\d{5,}\W+)?(\d+(?:[.,]\d+)?)\s*[^\W\d_]{0,3}\s*[xX\u00d7*@]\W*(?:E\.?|EUR)?\W*"
     r"(\d\S*\d|\d)\W*(?:\s\D{1,6})?"
 )
-_RATE = re.compile(r"\d{1,2}(?:[.,]\d{1,2})?%")
+# What a quantity line is made of: a barcode in front, two numbers (OCR reads
+# the comma of '2,99' as ';' or ':' often enough) and short words between them.
 _BARCODE = re.compile(r"^\W*\d{5,}\W")
-# OCR reads the comma of '2,99' as ';' or ':' often enough.
 _NUMBER = re.compile(r"\d+(?:[.,;:]+\d+)*")
 _LETTERS = re.compile(r"[^\W\d_]+")
+# A unit price printed to a tenth of a cent: '0,120'.
 _FINE = re.compile(r"\d+[.,]\d{3}")
+
+# A row's tax rate, printed between its name and its price: '10,00%'.
+_RATE = re.compile(r"\d{1,2}(?:[.,]\d{1,2})?%")
+# A count of things bought: '2', 'x2', '3x'.
+_COUNT = re.compile(r"[x*]?\d{1,3}[xX*]?")
 
 _CURRENCY_MARK = re.compile(rf"(?:{CURRENCY})\.?:?", re.IGNORECASE)
 
@@ -163,7 +170,8 @@ _MAX_RATES = 4
 # The share of items with a name above them that shows names run over two lines.
 _WRAPPED_SHARE = 0.4
 # A name has two letters in a row.
-_NAMED = re.compile(r"[^\W\d_]{2,}")
+NAMED = re.compile(r"[^\W\d_]{2,}")
+# An amount, however garbled: a digit, a separator, two digits.
 _AMOUNT_LIKE = re.compile(r"\d[.,;:]\d\d")
 
 # Footer lines that end the items. Payments only count once one of these is seen,
@@ -171,7 +179,13 @@ _AMOUNT_LIKE = re.compile(r"\d[.,;:]\d\d")
 _FOOTER_START = frozenset({"subtotal", "total", "tax"})
 _CHARGES = frozenset({"tax", "service", "discount", "rounding"})
 
-Money = tuple[int, int, int]  # first word, last word, minor units
+
+class Money(NamedTuple):
+    """An amount on a line: the words it spans, and what it comes to."""
+
+    first: int
+    last: int
+    minor: int
 
 
 def _is_noise(word: Word) -> bool:
@@ -219,11 +233,11 @@ def money_tokens(line: Line, fmt: Format) -> list[Money]:
             if nxt.left - word.right <= glyph * reach and fmt.places:
                 joined = parse_amount(word.text + nxt.text, fmt)
                 if joined is not None:
-                    out.append((i, i + 1, joined))
+                    out.append(Money(i, i + 1, joined))
                     i += 2
                     continue
         if minor is not None:
-            out.append((i, i, minor))
+            out.append(Money(i, i, minor))
         i += 1
     return out
 
@@ -239,11 +253,11 @@ def price_of(
         near = [
             m
             for m in money
-            if low - margin <= block.fraction(line.words[m[1]].right) <= high + margin
+            if low - margin <= block.fraction(line.words[m.last].right) <= high + margin
         ]
         if near:
             # A second column of zeros (a discount, a deposit) is not the price.
-            return next((m for m in reversed(near) if m[2]), near[-1])
+            return next((m for m in reversed(near) if m.minor), near[-1])
     return None
 
 
@@ -257,7 +271,7 @@ def name_words(words: list[Word], block: Block, vat_column: float | None) -> lis
     """Return the words that name a line: left of the tax letters, junk trimmed."""
     if vat_column is not None:
         words = [w for w in words if block.fraction(w.cx) < vat_column - _VAT_MARGIN]
-    return strip_noise(words) if words else []
+    return strip_noise(words)
 
 
 def description_confidence(words: list[Word]) -> float:
@@ -290,35 +304,35 @@ class _Layout:
 
 def _leading(row: _Row) -> Decimal | None:
     """Return the whole number a row starts with, if anything follows it."""
-    words = row.line.words
-    if row.price[0] < 2 or not re.fullmatch(r"[x*]?\d{1,3}[xX*]?", words[0].text):
+    first = row.line.words[0].text
+    if row.price.first < 2 or not _COUNT.fullmatch(first):
         return None
-    return parse_quantity(words[0].text)
+    return parse_quantity(first)
 
 
 def _trailing(row: _Row) -> Decimal | None:
     """Return the whole number printed just left of the price, after the name."""
-    index = row.price[0] - 1
-    if index < 1 or not re.fullmatch(r"[x*]?\d{1,3}[xX*]?", row.line.words[index].text):
+    index = row.price.first - 1
+    if index < 1 or not _COUNT.fullmatch(row.line.words[index].text):
         return None
     return parse_quantity(row.line.words[index].text)
 
 
 def _beside(row: _Row) -> Money | None:
     """Return the amount printed just left of the row's price, if there is one."""
-    return next((m for m in row.money if m[1] == row.price[0] - 1), None)
+    return next((m for m in row.money if m.last == row.price.first - 1), None)
 
 
 def _layout(rows: list[_Row], block: Block, fmt: Format) -> _Layout:
     if not rows:
         return _Layout()
     needed = max(1.0, len(rows) * _COLUMN_SHARE)
-    beside = [m[2] for row in rows if (m := _beside(row))]
+    beside = [m.minor for row in rows if (m := _beside(row))]
     spots = [
         block.fraction(word.cx)
         for row in rows
-        if row.price[0]
-        and read_vat_code((word := row.line.words[row.price[0] - 1]).text) is not None
+        if row.price.first
+        and read_vat_code((word := row.line.words[row.price.first - 1]).text)
     ]
     return _Layout(
         leading_quantity=sum(_leading(r) is not None for r in rows) >= needed,
@@ -336,41 +350,41 @@ def _layout(rows: list[_Row], block: Block, fmt: Format) -> _Layout:
     )
 
 
-def _quantity(row: _Row, layout: _Layout) -> tuple[Decimal, int | None, str, set[int]]:
+def _quantity(row: _Row, layout: _Layout) -> tuple[Decimal, int, str, set[int]]:
     """Work out (quantity, unit price, source, words used) for one row.
 
     A quantity and a unit price printed on the row prove themselves by
     multiplying to its price. A bare number counts only where the receipt has a
     quantity column and it divides the price.
     """
-    words = row.line.words
-    total_index, _last, total = row.price
-    units = [m for m in row.money if m[1] < total_index]
-    for first, last, unit in reversed(units):
-        if unit <= 0:
+    words, price = row.line.words, row.price
+    total = price.minor
+    for unit in reversed([m for m in row.money if m.last < price.first]):
+        if unit.minor <= 0:
             continue
-        for index in range(total_index):
+        for index in range(price.first):
             quantity = parse_quantity(words[index].text)
             if (
                 quantity is not None
-                and not first <= index <= last
+                and not unit.first <= index <= unit.last
                 and quantity <= MAX_QUANTITY
-                and abs(times(quantity, unit) - total) <= 1
+                and abs(times(quantity, unit.minor) - total) <= 1
             ):
-                return quantity, unit, "parsed", {index, *range(first, last + 1)}
+                used = {index, *range(unit.first, unit.last + 1)}
+                return quantity, unit.minor, "parsed", used
 
     beside = _beside(row)
-    near = set(range(beside[0], beside[1] + 1)) if beside else set()
+    near = set(range(beside.first, beside.last + 1)) if beside else set()
     rate = near if layout.rate_column else set()
     # A unit price beside the total, its quantity unreadable: divide to get it.
-    if beside and not rate and beside[2] > 0 and total > 0:
-        quantity = (Decimal(total) / beside[2]).quantize(Decimal("0.001"))
+    if beside and not rate and beside.minor > 0 and total > 0:
+        quantity = (Decimal(total) / beside.minor).quantize(Decimal("0.001"))
         if quantity <= MAX_QUANTITY:
-            return quantity, beside[2], "reconstructed", near
+            return quantity, beside.minor, "reconstructed", near
 
     for wanted, read, index in (
         (layout.leading_quantity, _leading, 0),
-        (layout.trailing_quantity, _trailing, total_index - 1),
+        (layout.trailing_quantity, _trailing, price.first - 1),
     ):
         quantity = read(row)
         # '2' is a quantity only in a quantity column; 'x2' says so itself.
@@ -382,7 +396,7 @@ def _quantity(row: _Row, layout: _Layout) -> tuple[Decimal, int | None, str, set
 
 def _vat(row: _Row, block: Block, layout: _Layout) -> tuple[int, str | None]:
     """Return where the description ends, and the tax letter if one was read."""
-    words, total_index = row.line.words, row.price[0]
+    words, total_index = row.line.words, row.price.first
     if layout.vat_column is None:
         # No column to go by: only a marked letter such as '*a', left of the price.
         text = words[total_index - 1].text if total_index else ""
@@ -434,11 +448,11 @@ def _item(
         quantity=quantity,
         quantity_source=source,
         unit_price_minor=unit,
-        line_total_minor=row.price[2],
+        line_total_minor=row.price.minor,
         vat_code=vat_code,
         confidence=description_confidence(named),
         line_index=line.index,
-        bbox=(line.left, line.top, line.right - line.left, line.bottom - line.top),
+        bbox=line.bbox,
         borrowed_name=borrowed,
     )
 
@@ -454,19 +468,18 @@ def _modifier(line: Line, fmt: Format) -> list[tuple[Decimal, Decimal]]:
     numbers = _NUMBER.findall(text)
     if len(numbers) != 2 or any(len(word) > 4 for word in _LETTERS.findall(text)):
         return []
-    readings = []
+    orders = (numbers, numbers[::-1])
     # A unit price as money first, then one to a tenth of a cent, '0,120'.
-    for fine in (False, True):
-        for quantity_text, unit_text in (numbers, numbers[::-1]):
-            quantity = parse_quantity(quantity_text)
-            unit: Decimal | int | None = parse_amount(unit_text, fmt)
-            if fine:
-                unit = None
-                if fmt.places == 2 and _FINE.fullmatch(unit_text):
-                    unit = Decimal(unit_text.replace(",", ".")) * 100
-            if quantity is not None and unit is not None and unit > 0:
-                readings.append((quantity, Decimal(unit)))
-    return readings
+    units = [(count, parse_amount(unit, fmt)) for count, unit in orders] + [
+        (count, Decimal(unit.replace(",", ".")) * 100)
+        for count, unit in orders
+        if fmt.places == 2 and _FINE.fullmatch(unit)
+    ]
+    return [
+        (quantity, Decimal(unit))
+        for count, unit in units
+        if (quantity := parse_quantity(count)) is not None and unit and unit > 0
+    ]
 
 
 def _attach(
@@ -511,10 +524,12 @@ def _unwrap(items: list[LineItem], unpriced: dict[int, Line], taken: set[int]) -
     """
     first = min((item.line_index for item in items), default=0)
     last = max((item.line_index for item in items), default=0)
-    if not any(i < first and is_heading(l.text) for i, l in unpriced.items()) or any(
-        index > last and index not in taken and _NAMED.search(line.text)
-        for index, line in unpriced.items()
-    ):
+    headed = any(i < first and is_heading(l.text) for i, l in unpriced.items())
+    notes = any(
+        i > last and i not in taken and NAMED.search(l.text)
+        for i, l in unpriced.items()
+    )
+    if not headed or notes:
         return
     wrapped = [
         (item, above)
@@ -522,7 +537,7 @@ def _unwrap(items: list[LineItem], unpriced: dict[int, Line], taken: set[int]) -
         if not item.borrowed_name
         and (above := unpriced.get(item.line_index - 1)) is not None
         and above.index not in taken
-        and _NAMED.search(above.text)
+        and NAMED.search(above.text)
         # An amount, however garbled, makes it an item of its own.
         and not _AMOUNT_LIKE.search(above.text)
     ]
@@ -537,7 +552,7 @@ def _unwrap(items: list[LineItem], unpriced: dict[int, Line], taken: set[int]) -
 def _footer(lines: list[Line], fmt: Format, out: Extraction) -> None:
     """Read the subtotal, the charges, the total, the payments and the change."""
     labelled = [
-        (kind, money[-1][2], line)
+        (kind, money[-1].minor, line)
         for line in lines
         if (kind := role(line.text)) and (money := money_tokens(line, fmt))
     ]
@@ -632,8 +647,10 @@ def _without_currency(line: Line, fmt: Format) -> Line:
 
 
 def _in_column(text: str, fmt: Format) -> bool:
-    """Whether a word can mark the price column. Whole-number currencies print
-    quantities that look like prices, so there only three digits or more count.
+    """Whether a word can mark the price column.
+
+    Whole-number currencies print quantities that look like prices, so there
+    only three digits or more count.
     """
     amount = parse_amount(text, fmt)
     return amount is not None and (fmt.places > 0 or abs(amount) >= 100)
@@ -689,9 +706,10 @@ def _read_rows(
     taken = {index for index, _readings in modifiers}
 
     for row in rows:
-        line, amount = row.line, row.price[2]
+        line, amount = row.line, row.price.minor
         if amount < 0 or role(line.text) == "discount":
-            label = name_words(line.words[: row.money[0][0]], block, layout.vat_column)
+            before = line.words[: row.money[0].first]
+            label = name_words(before, block, layout.vat_column)
             # A discount whose minus sign was lost is still a discount.
             out.adjustments.append(
                 Adjustment(" ".join(w.text for w in label), -abs(amount), line.index)

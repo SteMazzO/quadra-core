@@ -83,6 +83,11 @@ class Line:
         return max(w.bottom for w in self.words)
 
     @property
+    def bbox(self) -> tuple[int, int, int, int]:
+        """The line's bounding box: left, top, width, height."""
+        return (self.left, self.top, self.right - self.left, self.bottom - self.top)
+
+    @property
     def conf(self) -> float:
         """Mean word confidence, 0 to 100."""
         return sum(w.conf for w in self.words) / len(self.words)
@@ -147,18 +152,14 @@ _SLOPE_NEIGHBOURS = 5
 
 def _fit_slope(line: Line) -> float | None:
     """Least-squares dy/dx through one line's word centres, or None if too short."""
-    if len(line.words) < _SLOPE_MIN_WORDS:
-        return None
     xs = [w.cx for w in line.words]
     ys = [w.cy for w in line.words]
-    spread = max(xs) - min(xs)
-    if spread <= 0:
+    # Words stacked at one x say nothing of the slope, however many they are.
+    if len(xs) < _SLOPE_MIN_WORDS or max(xs) == min(xs):
         return None
     mean_x = sum(xs) / len(xs)
     mean_y = sum(ys) / len(ys)
     variance = sum((x - mean_x) ** 2 for x in xs)
-    if variance <= 0:
-        return None
     covariance = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True))
     return covariance / variance
 

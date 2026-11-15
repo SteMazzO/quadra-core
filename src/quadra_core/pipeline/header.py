@@ -77,23 +77,28 @@ def date(lines: list[Line]) -> dict[str, str | None]:
         text = line.text
         for match in _YEAR_FIRST.finditer(text):
             year, _, month, day = match.groups()
-            found.append((int(year), int(month), int(day), _time(text, match.end())))
+            found.append((int(year), int(month), int(day), _time_after(text, match)))
         for match in _DAY_MONTH.finditer(text):
             first, _, second, year = match.groups()
-            full = int(year) + (2000 if len(year) == 2 else 0)
-            loose.append((full, int(first), int(second), _time(text, match.end())))
+            loose.append(
+                (_year(year), int(first), int(second), _time_after(text, match))
+            )
         for pattern in (_DAY_NAME, _NAME_DAY):
             for match in pattern.finditer(text):
                 prefix = match["month"][:3].lower()
                 named = next(i for i, m in enumerate(_MONTHS) if m[:3] == prefix)
-                full = int(match["year"]) + (2000 if len(match["year"]) == 2 else 0)
                 found.append(
-                    (full, named % 12 + 1, int(match["day"]), _time(text, match.end()))
+                    (
+                        _year(match["year"]),
+                        named % 12 + 1,
+                        int(match["day"]),
+                        _time_after(text, match),
+                    )
                 )
     # Only a date with its time can say the month comes first: '8/14/16' is
     # also a street number.
-    witnesses = [d for d in loose if d[3]] or loose
-    if any(second > 12 for _year, _first, second, _time_ in witnesses):
+    witnesses = [seen for seen in loose if seen[3]] or loose
+    if any(second > 12 for _year_, _first, second, _time in witnesses):
         found += loose
     else:
         found += [(year, month, day, time) for year, day, month, time in loose]
@@ -107,14 +112,19 @@ def date(lines: list[Line]) -> dict[str, str | None]:
         return {"value": None, "time": None}
     # The till's own date has the time beside it, and may be printed twice.
     pool = [(day, time) for day, time in dates if time] or dates[:1]
-    day = Counter(day for day, _time_ in pool).most_common(1)[0][0]
+    day = Counter(day for day, _time in pool).most_common(1)[0][0]
     time = next((time for other, time in pool if other == day), None)
     return {"value": day.isoformat(), "time": time}
 
 
-def _time(text: str, start: int) -> str | None:
+def _year(digits: str) -> int:
+    """Return the year two or four digits spell: '24' is 2024."""
+    return int(digits) + (2000 if len(digits) == 2 else 0)
+
+
+def _time_after(text: str, date_match: re.Match[str]) -> str | None:
     """Return the time printed right after a date, as HH:MM."""
-    match = _TIME.match(text, start)
+    match = _TIME.match(text, date_match.end())
     return f"{int(match.group(1)):02d}:{match.group(2)}" if match else None
 
 
