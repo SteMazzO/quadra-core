@@ -6,6 +6,7 @@ means for the sum is decided by the arithmetic, not by the word.
 
 from __future__ import annotations
 
+import functools
 import re
 import unicodedata
 from itertools import pairwise
@@ -280,6 +281,13 @@ _COMPILED = [
     for role, phrases in PHRASES.items()
     for phrase in phrases
 ]
+_KEYWORDS = sorted({part for _role, phrase in _COMPILED for part in phrase})
+
+
+@functools.lru_cache(maxsize=4096)
+def _keywords(word: str) -> frozenset[str]:
+    """Return the keywords a printed word may be: itself, or one a character off."""
+    return frozenset(keyword for keyword in _KEYWORDS if _same(word, keyword))
 
 
 _LETTERS_ONLY = re.compile(r"[^\W\d_]{2,}")
@@ -300,24 +308,28 @@ def is_heading(text: str) -> bool:
 def role(text: str) -> str | None:
     """Say what a footer line is by its label, or None if no keyword is on it."""
     words = [plain for word in text.split() if (plain := _plain(word))]
-    count = len(words)
-    # 'Sub Total' and 'SubTotal' are the same label.
-    words += [a + b for a, b in pairwise(words)]
-
-    def position(part: str) -> int:
-        return next((i for i, word in enumerate(words) if _same(word, part)), -1)
+    # 'Sub Total' and 'SubTotal' are the same label: each word is also tried
+    # joined to the next, and such a pair stands where its first word does.
+    pairs = [a + b for a, b in pairwise(words)]
+    where: dict[str, int] = {}  # keyword -> the first place it is read
+    for place, word in [*enumerate(words), *enumerate(pairs)]:
+        for keyword in _keywords(word):
+            where.setdefault(keyword, place)
+    printed = {*words, *pairs}
 
     # The longest phrase wins, then the one read exactly, then the one printed first:
     # 'Pajak Resto' is a tax in Indonesian before it is change in Italian.
     best, found = None, None
     for name, phrase in _COMPILED:
-        places = [position(part) for part in phrase]
-        exact = sum(part in words for part in phrase)
+        if not all(part in where for part in phrase):
+            continue
+        first = min(where[part] for part in phrase)
+        exact = sum(part in printed for part in phrase)
         # A misread label still starts its line; a word one letter from a
         # label further along is a product, as in 'GEORGE CHEN IMPORTS'.
-        if -1 in places or (exact < len(phrase) and min(places) % count):
+        if exact < len(phrase) and first:
             continue
-        rank = (len(phrase), exact, -min(places))
+        rank = (len(phrase), exact, -first)
         if best is None or rank > best:
             best, found = rank, name
     return found
