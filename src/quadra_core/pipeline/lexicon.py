@@ -300,6 +300,7 @@ def is_heading(text: str) -> bool:
 def role(text: str) -> str | None:
     """Say what a footer line is by its label, or None if no keyword is on it."""
     words = [plain for word in text.split() if (plain := _plain(word))]
+    count = len(words)
     # 'Sub Total' and 'SubTotal' are the same label.
     words += [a + b for a, b in pairwise(words)]
 
@@ -311,8 +312,12 @@ def role(text: str) -> str | None:
     best, found = None, None
     for name, phrase in _COMPILED:
         places = [position(part) for part in phrase]
-        if -1 not in places:
-            rank = (len(phrase), sum(part in words for part in phrase), -min(places))
-            if best is None or rank > best:
-                best, found = rank, name
+        exact = sum(part in words for part in phrase)
+        # A misread label still starts its line; a word one letter from a
+        # label further along is a product, as in 'GEORGE CHEN IMPORTS'.
+        if -1 in places or (exact < len(phrase) and min(places) % count):
+            continue
+        rank = (len(phrase), exact, -min(places))
+        if best is None or rank > best:
+            best, found = rank, name
     return found

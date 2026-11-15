@@ -36,6 +36,8 @@ WHOLE = Format(".", 0)
         ("$3.99", POINT, 399),
         ("Rp58000.00", POINT, 5800000),
         ("2,99A", COMMA, 299),
+        ("2,58EUR", COMMA, 258),
+        ("102,55Eur.", COMMA, 10255),
         ("63,636", WHOLE, 63636),
         ("23.000", WHOLE, 23000),
         ("750", WHOLE, 750),
@@ -52,6 +54,7 @@ def test_amounts_are_read_in_the_receipts_own_format(text, fmt, expected):
         ("0.000", COMMA),  # loyalty points
         ("10%", WHOLE),
         ("500G", WHOLE),
+        ("2,58KG", COMMA),
         ("BER2", WHOLE),
         ("4X125", COMMA),
         ("04916380159", COMMA),  # a VAT number

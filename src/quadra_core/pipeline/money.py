@@ -33,9 +33,10 @@ _SHAPES = {
 _TOKEN = re.compile(r"(?P<lead>\D*)(?P<body>\d(?:.*\d)?)(?P<tail>\D*)")
 # The currency marks receipts print against an amount.
 CURRENCY = r"rp|rm|idr|myr|eur|euro|usd|gbp|chf|sgd|rs|inr|kr|zl|pln|tl|try|[$€£¥₹₺₩₫₱]"
-# Before: a currency mark. After: a tax letter. Around both, whatever specks OCR adds.
+# Before: a currency mark. After: a currency mark, as in '2,58EUR', or a tax
+# letter. Around them, whatever specks OCR adds.
 _LEAD = re.compile(rf"[^\w%]*(?:{CURRENCY})?[^\w%]*", re.IGNORECASE)
-_TAIL = re.compile(r"[^\w%]*[^\W\d_]?[^\w%]*")
+_TAIL = re.compile(rf"[^\w%]*(?:{CURRENCY}|[^\W\d_])?[^\w%]*", re.IGNORECASE)
 _TRAILING_MINUS = re.compile("(?<=\\d)[-\u2013\u2014]\\S?$")
 
 # More digits than any receipt total: a barcode or a phone number.

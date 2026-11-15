@@ -163,6 +163,9 @@ def test_a_footer_label_never_becomes_the_first_item():
         ("Subtot", "subtotal"),
         ("SUB. TOTAL", "subtotal"),
         ("ITEMS: 13", "count"),
+        ("T0TALE 12,00", "total"),
+        # One letter from 'importe', but not where a label stands.
+        ("GEORGE CHEN IMPORTS 24,99", None),
         ("POWERADE MOUNTAIN", None),
         ("VANILLA CHOCO HEART CAKE", None),
         ("SFILATINO MORBIDO", None),
