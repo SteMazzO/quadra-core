@@ -312,7 +312,7 @@
       }
     },
     "ocr": {
-      "description": "What read the words: 'rapidocr' for a photo, absent when the words were handed in. The confidence is the mean over the lines, 0 to 100.",
+      "description": "What read the words: 'rapidocr' for a photo, absent when the words were handed in. The confidence is the mean over the words, 0 to 100.",
       "type": "object",
       "properties": {
         "engine": {

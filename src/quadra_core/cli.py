@@ -60,7 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
     parse.add_argument(
         "--total",
         type=amount,
-        help="the receipt total, e.g. 101,25, when it cannot be read",
+        help="the receipt total when it cannot be read, e.g. 101,25; taken as "
+        "euros and cents, so not for currencies printed without decimals",
     )
     parse.set_defaults(handler=_run_parse)
     return ap

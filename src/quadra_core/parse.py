@@ -37,7 +37,8 @@ def parse_tsv(
 
     The words come as TSV with the columns Tesseract writes: left, top, width,
     height, conf and text. `total` is the receipt total in minor units, for
-    when a person has read it.
+    when a person has read it. `ocr` is copied into the document's 'ocr', to
+    record what read the words.
     """
     if total is not None and total <= 0:
         raise ValueError(f"total must be positive minor units, got {total}")
@@ -93,7 +94,7 @@ def parse_image(
     clockwise from the top left). The default is RapidOCR.
     """
     image = rapid.open_photo(Path(path))
-    meta = {"engine": "rapidocr" if read is None else getattr(read, "__name__", "")}
+    meta = {"engine": getattr(read, "__name__", "custom") if read else "rapidocr"}
     best: Result | None = None
     for lines in rapid.readings(image, read or rapid.read_lines):
         result = parse_tsv(rapid.to_tsv(lines), total=total, ocr=meta)

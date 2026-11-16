@@ -71,41 +71,39 @@ def date(lines: list[Line]) -> dict[str, str | None]:
     most of the world writes it, unless another date on the receipt says
     otherwise.
     """
-    found: list[tuple[int, int, int, str | None]] = []  # year, month, day, time
-    loose: list[tuple[int, int, int, str | None]] = []  # year, first, second, time
-    for line in lines:
+    # Each date found: its line, year, month, day and the time beside it. In
+    # `loose` the last two numbers are as printed, day and month in either order.
+    found: list[tuple[int, int, int, int, str | None]] = []
+    loose: list[tuple[int, int, int, int, str | None]] = []
+    for at, line in enumerate(lines):
         text = line.text
         for match in _YEAR_FIRST.finditer(text):
             year, _, month, day = match.groups()
-            found.append((int(year), int(month), int(day), _time_after(text, match)))
+            time = _time_after(text, match)
+            found.append((at, int(year), int(month), int(day), time))
         for match in _DAY_MONTH.finditer(text):
             first, _, second, year = match.groups()
-            loose.append(
-                (_year(year), int(first), int(second), _time_after(text, match))
-            )
+            time = _time_after(text, match)
+            loose.append((at, _year(year), int(first), int(second), time))
         for pattern in (_DAY_NAME, _NAME_DAY):
             for match in pattern.finditer(text):
                 prefix = match["month"][:3].lower()
                 named = next(i for i, m in enumerate(_MONTHS) if m[:3] == prefix)
+                time = _time_after(text, match)
                 found.append(
-                    (
-                        _year(match["year"]),
-                        named % 12 + 1,
-                        int(match["day"]),
-                        _time_after(text, match),
-                    )
+                    (at, _year(match["year"]), named % 12 + 1, int(match["day"]), time)
                 )
     # Only a date with its time can say the month comes first: '8/14/16' is
     # also a street number.
-    witnesses = [seen for seen in loose if seen[3]] or loose
-    if any(second > 12 for _year_, _first, second, _time in witnesses):
+    witnesses = [seen for seen in loose if seen[4]] or loose
+    if any(second > 12 for _at, _year_, _first, second, _time in witnesses):
         found += loose
     else:
-        found += [(year, month, day, time) for year, day, month, time in loose]
+        found += [(at, year, month, day, time) for at, year, day, month, time in loose]
 
     dates = [
         (day, time)
-        for year, month, number, time in found
+        for _at, year, month, number, time in sorted(found, key=lambda seen: seen[0])
         if (day := _date(year, month, number))
     ]
     if not dates:

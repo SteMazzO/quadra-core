@@ -40,6 +40,11 @@ def test_the_date_with_a_time_is_the_tills_own():
     assert found["value"] == "2026-03-12"
 
 
+def test_without_a_time_the_date_printed_first_is_taken():
+    found = date(lines("12/03/2026", "Reso entro il 2026-04-11"))
+    assert found["value"] == "2026-03-12"
+
+
 def test_a_month_past_twelve_shows_the_month_is_printed_first():
     assert date(lines("03/25/2024 14:02"))["value"] == "2024-03-25"
 

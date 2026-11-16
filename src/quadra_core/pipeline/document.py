@@ -37,7 +37,8 @@ def build(
         if index is not None:
             item_discounts[index] += adjustment.amount_minor
 
-    mean_conf = sum(l.conf for l in lines) / len(lines) if lines else 0.0
+    confidences = [word.conf for line in lines for word in line.words]
+    mean_conf = sum(confidences) / len(confidences) if confidences else 0.0
     return {
         "schema_version": SCHEMA_VERSION,
         "status": status(extraction, found),

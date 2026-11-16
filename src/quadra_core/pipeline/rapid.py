@@ -38,6 +38,8 @@ SECOND_LOOK = 1.4
 # How far a photo may be enlarged, and the largest side ever read.
 MAX_ZOOM = 3.0
 MAX_SIDE = 4000
+# A second reading within a fifth of the first's size would say the same again.
+SAME_SIZE = 0.2
 
 # The EXIF tag that says how the camera was held, and the turn each value needs.
 _ORIENTATION_TAG = 0x0112
@@ -53,7 +55,7 @@ _TURNS = {
 
 
 class OcrError(RuntimeError):
-    """The OCR engine is missing or failed."""
+    """The OCR engine is not installed."""
 
 
 def open_photo(path: Any) -> Any:
@@ -144,7 +146,7 @@ def readings(image: Any, read: Reader = read_lines) -> Iterator[list[TextLine]]:
     # errs elsewhere, and now and then it is the one that adds up.
     zoom = SECOND_LOOK if low <= seen <= high else TEXT_HEIGHT_AIM / seen
     again = min(scale * zoom, MAX_ZOOM, MAX_SIDE / max(image.size))
-    if abs(again / scale - 1) > 0.2:
+    if abs(again / scale - 1) > SAME_SIZE:
         yield _read_at(image, again, read)
 
 

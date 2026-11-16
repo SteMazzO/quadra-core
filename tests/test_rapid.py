@@ -139,3 +139,20 @@ def test_another_engine_can_read_the_photo(tmp_path):
     assert result.status == "ok"
     assert result.document["ocr"]["engine"] == "my_engine"
     assert result.image.size == (400, 300)
+
+
+def test_the_mean_confidence_weighs_every_word_alike(tmp_path):
+    def read(image):
+        rows = [
+            ("PANE 1,20", 0.9),
+            ("LATTE FRESCO INTERO 0,99", 0.6),
+            ("TOTALE 2,19", 0.9),
+        ]
+        return [
+            (text, score, box(0, 40 * i, 12 * len(text), 40 * i + 30))
+            for i, (text, score) in enumerate(rows)
+        ]
+
+    Image.new("RGB", (400, 300), "white").save(tmp_path / "blank.png")
+    document = parse_image(tmp_path / "blank.png", read=read).document
+    assert document["ocr"]["mean_word_confidence"] == 75.0  # not 80, the lines' mean
