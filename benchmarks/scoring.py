@@ -180,20 +180,20 @@ def score(sample: Sample, document: dict[str, Any]) -> Outcome:
     if truth.items is not None:
         # A line priced at nothing changes no sum, so it is not scored either way.
         predicted = [i for i in document["line_items"] if i["line_total_minor"]]
-        truth.items = [i for i in truth.items if i.total]
-        pairs = _match(truth.items, predicted, unit=truth.partial)
-        outcome.items_true = len(truth.items)
+        true = [i for i in truth.items if i.total]
+        pairs = _match(true, predicted, unit=truth.partial)
+        outcome.items_true = len(true)
         outcome.items_predicted = len(predicted)
         outcome.priced = len(pairs)
         for t, p in pairs:
-            item, guess = truth.items[t], predicted[p]
+            item, guess = true[t], predicted[p]
             outcome.named += similarity(item.name, guess["description"]) >= NAME_MATCH
             if item.quantity is not None:
                 outcome.quantities_true += 1
                 outcome.quantities_right += Decimal(guess["quantity"]) == item.quantity
         if truth.partial:
             outcome.items_predicted = len(pairs)
-        items_right = len(pairs) == len(truth.items) and (
+        items_right = len(pairs) == len(true) and (
             truth.partial or len(pairs) == len(predicted)
         )
 

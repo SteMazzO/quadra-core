@@ -2,13 +2,14 @@
 
 uv run --group bench python benchmarks/show.py cord validation 14 49
 uv run --group bench python benchmarks/show.py cord validation --wrong
-uv run --group bench python benchmarks/show.py openprices IT 3 --engine=rapidocr
+uv run --group bench python benchmarks/show.py openprices IT 3 --engine rapidocr
 
 Samples are named by their position in the split, or by their id.
 """
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -48,7 +49,7 @@ def show(sample, result, outcome) -> None:
     truth = sample.truth
     print(
         "  TRUE",
-        [(i.name, str(i.quantity), i.total) for i in truth.items],
+        [(i.name, str(i.quantity), i.total) for i in truth.items or []],
         "total",
         truth.total,
         "sub",
@@ -62,7 +63,7 @@ def brief(sample, result, outcome) -> None:
     """Print one line per receipt: what differs."""
     document = result.document
     got = sorted(i["line_total_minor"] for i in document["line_items"])
-    want = sorted(i.total for i in sample.truth.items)
+    want = sorted(i.total for i in sample.truth.items or [])
     print(
         f"{sample.id} {document['status']} {outcome.fields} got={got} want={want}"[:260]
     )
@@ -70,17 +71,24 @@ def brief(sample, result, outcome) -> None:
 
 def main() -> None:
     """Show the samples named on the command line, or every wrong one."""
-    dataset, split, *wanted = sys.argv[1:]
-    engine = next((w[9:] for w in wanted if w.startswith("--engine=")), "truth")
-    cache = Path.home() / ".cache/quadra-bench"
-    for index, sample in enumerate(DATASETS[dataset](cache, split)):
-        named = str(index) in wanted or sample.id in wanted
-        if not named and "--wrong" not in wanted:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("dataset", choices=sorted(DATASETS))
+    ap.add_argument("split")
+    ap.add_argument("samples", nargs="*", help="positions in the split, or ids")
+    ap.add_argument("--engine", default="truth")
+    ap.add_argument("--wrong", action="store_true", help="every receipt not right")
+    ap.add_argument("--brief", action="store_true", help="one line per receipt")
+    ap.add_argument("--cache", type=Path, default=Path.home() / ".cache/quadra-bench")
+    args = ap.parse_args()
+
+    for index, sample in enumerate(DATASETS[args.dataset](args.cache, args.split)):
+        named = str(index) in args.samples or sample.id in args.samples
+        if not named and not args.wrong:
             continue
-        result = read(sample, engine, cache)
+        result = read(sample, args.engine, args.cache)
         outcome = score(sample, result.document)
         if named or not outcome.exact:
-            (brief if "--brief" in wanted else show)(sample, result, outcome)
+            (brief if args.brief else show)(sample, result, outcome)
 
 
 if __name__ == "__main__":

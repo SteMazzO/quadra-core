@@ -47,8 +47,11 @@ def main() -> None:
 
     samples = islice(DATASETS[args.dataset](args.cache, args.split), args.limit)
     job = partial(work, engine=args.engine, cache=args.cache)
-    with ProcessPoolExecutor(args.jobs) as pool:
-        results = list(pool.map(job, samples) if args.jobs > 1 else map(job, samples))
+    if args.jobs > 1:
+        with ProcessPoolExecutor(args.jobs) as pool:
+            results = list(pool.map(job, samples))
+    else:
+        results = [job(sample) for sample in samples]
 
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
