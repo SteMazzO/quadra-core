@@ -154,7 +154,8 @@ _FINE = re.compile(r"\d+[.,]\d{3}")
 
 # A row's tax rate, printed between its name and its price: '10,00%'.
 _RATE = re.compile(r"\d{1,2}(?:[.,]\d{1,2})?%")
-# A count of things bought: '2', 'x2', '3x'.
+# A count of things bought: '2', 'x2', '3x'. Not 'X3' in capitals, which
+# Italian names end with for a pack of three: 'TONNO GR.80 X3'.
 _COUNT = re.compile(r"[x*]?\d{1,3}[xX*]?")
 
 _CURRENCY_MARK = re.compile(rf"(?:{CURRENCY})\.?:?", re.IGNORECASE)
@@ -591,7 +592,7 @@ def _footer(lines: list[Line], fmt: Format, out: Extraction) -> None:
             late.append(Charge(kind, line.text, amount, line.index))
         elif kind == "paid" and out.paid_minor is None:
             out.paid_minor = abs(amount)
-        elif kind == "payment" and index >= paying and out.paid_minor is None:
+        elif kind == "payment" and out.paid_minor is None:
             # Payments listed after the amount paid only break it down again.
             label = [w.text for w in line.words if parse_amount(w.text, fmt) is None]
             out.payments.append(Payment(" ".join(label), abs(amount), line.index))
