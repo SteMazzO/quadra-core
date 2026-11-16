@@ -230,6 +230,20 @@ def test_headings_printed_below_the_total_head_something_else():
     assert items(document) == [("PANE", "1", 120)]
 
 
+def test_headings_printed_below_the_payment_head_something_else():
+    """The total's amount was not read: the payment says the items are over."""
+    document = receipt(
+        "PANE | 1,20",
+        "LATTE | 0,99",
+        "TOTALE",
+        "CONTANTI | 2,19",
+        "IVA EURO",
+        "4,00% | 0,08",
+    )
+    assert items(document) == [("PANE", "1", 120), ("LATTE", "1", 99)]
+    assert document["totals"]["total_minor"] == 219
+
+
 def test_the_amount_paid_is_not_a_second_payment():
     """'Subtot' is no item, and 'Importo pagato' repeats the payment above it."""
     document = receipt(

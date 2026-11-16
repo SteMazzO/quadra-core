@@ -179,6 +179,8 @@ _AMOUNT_LIKE = re.compile(r"\d[.,;:]\d\d")
 # since 'CARTA' and 'BAR' are also things people buy.
 _FOOTER_START = frozenset({"subtotal", "total", "tax"})
 _CHARGES = frozenset({"tax", "service", "discount", "rounding"})
+# Labels that, with an amount, are only printed below the items.
+_BELOW_ITEMS = frozenset({"subtotal", "total", "payment", "change", "paid"})
 
 
 class Money(NamedTuple):
@@ -660,13 +662,13 @@ def _in_column(text: str, fmt: Format) -> bool:
 def _headings(lines: list[Line], fmt: Format) -> int | None:
     """Return where the column headings over the items are, if they are printed.
 
-    They stand above the totals; headings printed below those head something
-    else, the tax table say.
+    They stand above the totals and the payments; headings printed below
+    those head something else, the tax table say.
     """
     found = None
     for position, line in enumerate(lines):
         kind = role(line.text)
-        if kind in {"subtotal", "total"} and money_tokens(line, fmt):
+        if kind in _BELOW_ITEMS and money_tokens(line, fmt):
             break
         if len(line.words) > 1 and kind in {None, "tax"} and is_heading(line.text):
             found = position
