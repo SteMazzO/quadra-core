@@ -15,6 +15,9 @@ LOW_CONFIDENCE_DESCRIPTION = 0.6
 # How far the items may miss a printed subtotal and still be the same sum, rounded.
 ROUNDING = 1
 
+# The most charges whose every combination is tried against the total.
+_MAX_CHARGES = 12
+
 # Flags owned by this module, cleared before each run since a repair validates twice.
 CHECK_FLAGS = frozenset(
     {"quantity_unverified", "price_implausible", "description_unreadable"}
@@ -70,11 +73,11 @@ def _applied(
     """
     if target is None:
         return tuple(charges)
-    options = [
-        combo
-        for size in range(len(charges), -1, -1)
-        for combo in combinations(charges, size)
-    ]
+    # Every choice is tried, the fullest first. Past a dozen charges, more than
+    # any footer prints, that takes too long: then it is all of them or none.
+    count = len(charges)
+    sizes = range(count, -1, -1) if count <= _MAX_CHARGES else (count, 0)
+    options = [combo for size in sizes for combo in combinations(charges, size)]
     return min(
         options, key=lambda c: abs(base + sum(x.amount_minor for x in c) - target)
     )
@@ -84,21 +87,19 @@ def _computed(extraction: Extraction, base: int, payments: int | None) -> int:
     """Mark the charges that are added on top, and return what the total should be."""
     printed = extraction.printed_total_minor
 
-    def total(target: int | None) -> int:
+    def aim(target: int | None) -> int:
         applied = _applied(base, extraction.charges, target)
         for charge in extraction.charges:
             charge.applied = charge in applied
         return base + sum(c.amount_minor for c in applied)
 
-    computed = total(printed if printed is not None else payments)
+    computed = aim(printed if printed is not None else payments)
     # The payments may fit where a misread printed total does not.
     misread = None not in {printed, payments} and computed != printed
-    if (
-        misread
-        and not extraction.printed_total_supplied
-        and total(payments) != payments
-    ):
-        computed = total(printed)
+    if misread and not extraction.printed_total_supplied:
+        if aim(payments) == payments:
+            return payments
+        computed = aim(printed)  # put the charges back as they were
     return computed
 
 

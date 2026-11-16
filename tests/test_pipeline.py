@@ -7,7 +7,7 @@ import json
 import pytest
 
 from quadra_core import parse_tsv
-from quadra_core.pipeline.extract import Payment, extract
+from quadra_core.pipeline.extract import Charge, Payment, extract
 from quadra_core.pipeline.lines import drop_speckle, group_lines, load_tsv
 from quadra_core.pipeline.review import reasons, status
 from quadra_core.pipeline.validate import validate
@@ -140,6 +140,26 @@ def test_a_misread_printed_total_loses_to_items_and_payments_agreeing():
     assert result.printed_total_minor == 10129
     assert result.total_confirmed
     assert "printed_total_misread:10124" in result.warnings
+
+
+def test_a_misread_total_loses_to_payments_that_fit_with_the_charges():
+    """10,00 of items, 1,00 service, 0,50 tax: 11,50 paid, the total read as 10,30."""
+    ex = _extraction(items_total=1000, printed=1030, payments=[1150])
+    ex.charges = [Charge("service", "SERVIZIO", 100, 0), Charge("tax", "IVA", 50, 0)]
+    result = validate(ex)
+    assert result.balanced
+    assert (result.total_source, result.printed_total_minor) == ("payments", 1150)
+    assert [charge.applied for charge in ex.charges] == [True, True]
+    assert "printed_total_misread:1030" in result.warnings
+
+
+def test_a_page_of_charges_does_not_take_forever():
+    """Forty lines read as charges: not every combination of them can be tried."""
+    ex = _extraction(items_total=1000, printed=1400, payments=[1400])
+    ex.charges = [Charge("tax", "IVA", 10, line) for line in range(40)]
+    result = validate(ex)
+    assert result.balanced
+    assert all(charge.applied for charge in ex.charges)
 
 
 def test_printed_total_still_wins_when_nothing_corroborates_it():
