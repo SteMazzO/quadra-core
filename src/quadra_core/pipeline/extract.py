@@ -656,6 +656,22 @@ def _in_column(text: str, fmt: Format) -> bool:
     return amount is not None and (fmt.places > 0 or abs(amount) >= 100)
 
 
+def _headings(lines: list[Line], fmt: Format) -> int | None:
+    """Return where the column headings over the items are, if they are printed.
+
+    They stand above the totals; headings printed below those head something
+    else, the tax table say.
+    """
+    found = None
+    for position, line in enumerate(lines):
+        kind = role(line.text)
+        if kind in {"subtotal", "total"} and money_tokens(line, fmt):
+            break
+        if len(line.words) > 1 and kind in {None, "tax"} and is_heading(line.text):
+            found = position
+    return found
+
+
 def _split(
     lines: list[Line], fmt: Format, block: Block, column: tuple[float, float] | None
 ) -> tuple[list[_Row], list[Line], int]:
@@ -666,16 +682,16 @@ def _split(
     """
     glyph = median_glyph_height([w for line in lines for w in line.words])
     rows: list[_Row] = []
-    unpriced: list[Line] = []
-    for position, line in enumerate(lines):
+    # The items start below their column headings: nothing above is an item,
+    # and no label up there, 'P.IVA' say, ends them.
+    heading = _headings(lines, fmt)
+    unpriced: list[Line] = [] if heading is None else [lines[heading]]
+    start = 0 if heading is None else heading + 1
+    for position, line in enumerate(lines[start:], start):
         # The time beside a date, '12:39', reads as a price with a misread comma.
         if _DATE.search(line.text):
             continue
         kind = role(line.text)
-        # Column headings: the items start below them, whatever was priced above.
-        if len(line.words) > 1 and kind in {None, "tax"} and is_heading(line.text):
-            rows, unpriced = [], [line]
-            continue
         money = money_tokens(line, fmt)
         price = price_of(line, money, block, column)
         tall = median_glyph_height(line.words) > glyph * _TALL_LINE_RATIO

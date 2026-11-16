@@ -204,6 +204,32 @@ def test_what_is_priced_above_the_column_headings_is_not_an_item():
     ]
 
 
+def test_no_label_above_the_column_headings_ends_the_items():
+    """A street number read as a price, then 'P.IVA', which is no tax line."""
+    document = receipt(
+        "DESPAR EPPAN",
+        "VIA STAZIONE | 8/11",
+        "MWST NR. - P.IVA 02732720210",
+        "DESCRIZIONE PREZZO(€) IVA",
+        "PASTA SEMOLA | 1,59",
+        "FITNESS MIX GR 150 | 2,99",
+        "TOTALE COMPLESSIVO | 4,58",
+    )
+    assert document["status"] == "ok"
+    assert items(document) == [
+        ("PASTA SEMOLA", "1", 159),
+        ("FITNESS MIX GR 150", "1", 299),
+    ]
+
+
+def test_headings_printed_below_the_total_head_something_else():
+    document = receipt(
+        "PANE | 1,20", "TOTALE | 1,20", "IVA EURO", "4,00% | 0,05", "CARTA | 1,20"
+    )
+    assert document["status"] == "ok"
+    assert items(document) == [("PANE", "1", 120)]
+
+
 def test_the_amount_paid_is_not_a_second_payment():
     """'Subtot' is no item, and 'Importo pagato' repeats the payment above it."""
     document = receipt(
