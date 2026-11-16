@@ -111,9 +111,9 @@ Everything below is measured by `benchmarks/` on public data, from the photo to 
 | | |
 |---|---|
 | photos with a total in the picture and read | 264 of 382 (the others are mostly cropped to a few lines) |
-| called `ok` | 221: 84% of those 264, 58% of all 382 |
-| typed-in prices found | 91% of 764 |
-| typed-in prices found on receipts called `ok` | 96% of 492 |
+| called `ok` | 226: 86% of those 264, 59% of all 382 |
+| typed-in prices found | 92% of 764 |
+| typed-in prices found on receipts called `ok` | 96% of 497 |
 | date right, where a date is read (232 photos) | 95% |
 | VAT number read | 65% |
 | name matches the shop on the map | 49% |
@@ -129,11 +129,11 @@ What still goes wrong on Italian receipts, most common first: a photo cropped ab
 | **CORD** test, 100 Indonesian receipts, held out until the end | 81% right, total 91%, line totals F1 0.95; 74% `ok`, all of them right | 70% right, total 85%, line totals F1 0.91; 59% `ok`, all of them right |
 | CORD validation, 100 (worked on) | 91% right; 87% `ok`, 85 of 87 right | 81% right; 75% `ok`, 73 of 75 right |
 | CORD train sample, 200 | 83% right; 76% `ok`, all right | 68% right; 62% `ok`, 123 of 124 right |
-| **SROIE** train, 626 Malaysian receipts, held out until the end | total 94.7%, date 99.2%, company 87%; 74% `ok`, 460 of 465 with the right total | total 93.4%, date 97.2%, company 82%; 68% `ok`, 417 of 426 with the right total |
-| SROIE test, 361 (worked on) | total 94.7%, date 99.2%, company 86% | total 91.7%, date 96.3%, company 81% |
+| **SROIE** train, 626 Malaysian receipts, held out until the end | total 94.7%, date 99.3%, company 87%; 74% `ok`, 460 of 465 with the right total | total 93.4%, date 97.4%, company 82%; 68% `ok`, 418 of 427 with the right total |
+| SROIE test, 361 (worked on) | total 94.7%, date 99.2%, company 86% | total 92.0%, date 96.3%, company 81% |
 | Synthetic Italian receipts, 155 | 100% right | 100% right |
 
-"Parser alone" feeds the dataset's own transcription to `parse_tsv`. The two CORD validation receipts called `ok` but scored wrong are annotation slips in the dataset. SROIE annotates only the total, the date and the company; where cash was rounded its total is sometimes the figure before the rounding, which is counted as right. The synthetic receipts are rendered from a few templates: they catch regressions and say little about real paper. Receipts in scripts other than Latin are untested.
+"Parser alone" feeds the dataset's own transcription to `parse_tsv`. The two held-out sets were first run once, with nothing tuned on them; a code review followed, and the numbers are from the run after it. On CORD test no receipt changed. On SROIE train three did: one more is `ok` and one more date is right. The two CORD validation receipts called `ok` but scored wrong are annotation slips in the dataset. SROIE annotates only the total, the date and the company; where cash was rounded its total is sometimes the figure before the rounding, which is counted as right. The synthetic receipts are rendered from a few templates: they catch regressions and say little about real paper. Receipts in scripts other than Latin are untested.
 
 ### Why RapidOCR
 
@@ -141,8 +141,8 @@ The same parser fed by Tesseract 4.1 with its own preprocessing, up to three rea
 
 | | Tesseract | RapidOCR |
 |---|---|---|
-| Italian photos called `ok` | 19% | 58% |
-| Italian typed-in prices found | 69% | 91% |
+| Italian photos called `ok` | 19% | 59% |
+| Italian typed-in prices found | 69% | 92% |
 | CORD validation, receipts right | 23% | 81% |
 | Synthetic Italian renders, receipts right | 95% | 100% |
 

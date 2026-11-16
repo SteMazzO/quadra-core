@@ -13,7 +13,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Photos are read with RapidOCR (PP-OCR models on ONNX Runtime), installed with `pip install "quadra-core[rapidocr]"`. On real photos it reads about three times as many receipts fully right as Tesseract did; see the README.
 - `parse_image(read=...)` takes any other OCR engine as a function.
 - `merchant`: the name printed at the top of the receipt, and the Italian VAT number when its check digit holds.
-- `date`: the day and the time the receipt was issued.
+- `date`: the day the receipt was issued, and the time on a 24-hour clock.
 - `payments`, `totals.paid_minor`, `totals.change_minor` and `totals.total_confirmed`.
 - The money format is detected per receipt: `1.234,56`, `1,234.56`, whole numbers like `12,000`, or three decimals.
 - Quantities are found wherever they are printed: before the name, before the price, as `x2`, or on a line of their own, whichever way round (`2 x 0,120 EUR`, `Cad 0,30 Pz. 6`).
@@ -31,7 +31,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
-- **Breaking:** new JSON schema, `receipt-3.0.0`. `profile` and `currency` are gone; adjustments no longer carry `kind`; `ocr` now only names the engine.
+- **Breaking:** new JSON schema, `receipt-3.0.0`. `profile` and `currency` are gone; adjustments no longer carry `kind`; `ocr` now holds the engine's name and the mean confidence of the words.
 - **Breaking:** `parse_tsv` no longer takes `image=`.
 - Words are grouped into lines following the slope of the paper, and where two words want the same place in a row the nearer one has it.
 - A price may miss a printed subtotal by one unit of rounding and still balance.
