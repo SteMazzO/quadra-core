@@ -33,8 +33,11 @@ _NAME_DAY = re.compile(
     rf"\b{_MONTH}[\s.]{{0,2}}(?P<day>\d{{1,2}})[\s,]{{1,3}}(?P<year>20\d{{2}})(?!\d)",
     re.IGNORECASE,
 )
-# The time printed after it: '12:10', '13.57'.
-_TIME = re.compile(r"\W{0,3}([01]?\d|2[0-3])[:.]([0-5]\d)(?!\d)")
+# The time printed after it: '12:10', '13.57', '10:17:32 PM'.
+_TIME = re.compile(
+    r"\W{0,3}([01]?\d|2[0-3])[:.]([0-5]\d)(?!\d)(?:[:.]\d\d)?\s?(?:([ap])\.?m\b)?",
+    re.IGNORECASE,
+)
 
 # Italian VAT number: 11 digits behind 'P.IVA', 'Partita IVA' or 'P.I:'.
 _VAT_ID = re.compile(
@@ -121,9 +124,14 @@ def _year(digits: str) -> int:
 
 
 def _time_after(text: str, date_match: re.Match[str]) -> str | None:
-    """Return the time printed right after a date, as HH:MM."""
+    """Return the time printed right after a date, as HH:MM on a 24-hour clock."""
     match = _TIME.match(text, date_match.end())
-    return f"{int(match.group(1)):02d}:{match.group(2)}" if match else None
+    if not match:
+        return None
+    hour, half = int(match.group(1)), match.group(3)
+    if half and hour <= 12:  # '22:17PM' is already on a 24-hour clock
+        hour = hour % 12 + (12 if half in "pP" else 0)
+    return f"{hour:02d}:{match.group(2)}"
 
 
 def _valid_vat_id(digits: str) -> bool:
