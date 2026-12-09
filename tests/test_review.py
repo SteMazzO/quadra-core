@@ -2,22 +2,15 @@
 
 from __future__ import annotations
 
-import pytest
-
-from quadra_core.pipeline import recheck
 from quadra_core.pipeline.document import build
 from quadra_core.pipeline.extract import extract
 from quadra_core.pipeline.lines import Word, group_lines
+from quadra_core.pipeline.mend import mend
 from quadra_core.pipeline.review import reasons, status
 from quadra_core.pipeline.validate import validate
-from quadra_core.profiles import loader
 
 GLYPH = 24
 ROW = 40
-
-
-def esselunga():
-    return next(p for p in loader.available() if p.id == "esselunga")
 
 
 def receipt(*rows: str):
@@ -47,12 +40,12 @@ HEADER = ("* Esselunga S.p.A. *", "P.I. 04916380159", "IVA | EURO")
 
 def parsed(*rows: str):
     lines = receipt(*HEADER, *rows)
-    ex = extract(lines, esselunga())
-    return lines, ex, validate(ex, esselunga())
+    ex = extract(lines)
+    return lines, ex, validate(ex)
 
 
 def codes(ex, v):
-    return [r.code for r in reasons(ex, v, esselunga())]
+    return [r.code for r in reasons(ex, v)]
 
 
 # --- what the first reading gets right on its own ---------------------------
@@ -90,9 +83,7 @@ def test_a_discount_belongs_to_the_item_printed_above_it():
         "SCONTO FIDATY ORO | 0,26-S",
         "TOTALE EURO | 3,33",
     )
-    document = build(
-        lines=lines, extraction=ex, validation=v, profile=esselunga(), ocr_meta={}
-    )
+    document = build(lines=lines, extraction=ex, validation=v, ocr_meta={})
     assert document["adjustments"][0]["applies_to"] == 1
     assert [i["discount_minor"] for i in document["line_items"]] == [0, -26]
 
@@ -102,7 +93,7 @@ def test_a_discount_belongs_to_the_item_printed_above_it():
 
 def test_a_receipt_that_adds_up_needs_no_review():
     _, ex, v = parsed("LATTE | *a | 1,00", "PANE | *a | 2,00", "TOTALE EURO | 3,00")
-    assert reasons(ex, v, esselunga()) == []
+    assert reasons(ex, v) == []
     assert status(ex, []) == "ok"
 
 
@@ -118,7 +109,7 @@ def test_the_lines_without_a_price_are_named_when_money_is_missing():
         "NESCAFE' DG ROMA | *d | xx",
         "TOTALE EURO | 6,99",
     )
-    found = reasons(ex, v, esselunga(), lines)
+    found = reasons(ex, v, lines)
     assert [r.code for r in found] == ["total_mismatch", "price_missing"]
     assert found[1].message == "No price read for “NESCAFE' DG ROMA”."
 
@@ -133,112 +124,51 @@ def test_one_line_costing_more_than_the_receipt_is_reviewed():
     assert "price_implausible" in codes(ex, v)
 
 
-# --- the re-read: the arithmetic proposes, the review confirms ---------------
+# --- a half-read price: the arithmetic proposes, the review confirms ---------
 
 
-def rereads(monkeypatch, readings):
-    monkeypatch.setattr(recheck, "second_opinion", lambda *a, **k: readings)
-
-
-def repaired(monkeypatch, readings, *rows):
+def mended(*rows: str):
     lines, ex, v = parsed(*rows)
-    rereads(monkeypatch, readings)
-    result = recheck.repair(ex, v, object(), esselunga(), lines)
-    if result is not None:
-        recheck.apply(ex, result, lines, esselunga())
-    return ex, validate(ex, esselunga())
+    if mend(ex, v, lines):
+        v = validate(ex)
+    return ex, v
 
 
-CUKI = ("CUKI | *d | 1,95", "DISARONNO | *d | 9,59")
+# '1,95' came back as '95': the receipt is 1,95 short and the line ends in 95.
+HALF_READ = ("CUKI | *d | 95", "DISARONNO | *d | 9,59")
 
 
-def test_a_correction_every_reading_agrees_on_is_certain(monkeypatch):
-    """Total confirmed by the payment, and all three re-reads say 1,95."""
-    ex, v = repaired(
-        monkeypatch,
-        {3: [195, 195, 195]},
-        "CUKI | *d | 1,98",
-        "DISARONNO | *d | 9,59",
-        "TOTALE EURO | 11,54",
-        "PAGAMENTO CARTA | 11,54",
-    )
-    assert ex.items[0].line_total_minor == 195
-    assert "price_reread" in ex.items[0].flags
+def test_a_price_completed_from_a_total_read_twice_is_certain():
+    ex, v = mended(*HALF_READ, "TOTALE EURO | 11,54", "PAGAMENTO CARTA | 11,54")
+    assert [i.line_total_minor for i in ex.items] == [195, 959]
+    assert "line_recovered" in ex.items[0].flags
     assert codes(ex, v) == []
 
 
-def test_a_correction_the_readings_split_on_is_only_a_suggestion(monkeypatch):
-    ex, v = repaired(
-        monkeypatch,
-        {3: [195, 198, 195]},
-        "CUKI | *d | 1,98",
-        "DISARONNO | *d | 9,59",
-        "TOTALE EURO | 11,54",
-        "PAGAMENTO CARTA | 11,54",
+def test_a_price_completed_from_a_total_read_once_is_only_a_suggestion():
+    """No payment line to confirm 11,54, so neither it nor the price is trusted."""
+    ex, v = mended(*HALF_READ, "TOTALE EURO | 11,54")
+    found = reasons(ex, v)
+    assert [(r.code, r.item) for r in found] == [
+        ("total_unconfirmed", None),
+        ("price_unconfirmed", 0),
+    ]
+    assert found[1].message == (
+        "The price was half read; 1,95 would make the receipt add up."
     )
-    assert ex.items[0].line_total_minor == 195
-    found = reasons(ex, v, esselunga())
-    assert [(r.code, r.item) for r in found] == [("price_unconfirmed", 0)]
-    assert found[0].message == "Read as 1,98; 1,95 would make the receipt add up."
 
 
-def test_a_total_read_once_is_reviewed_with_what_was_bent_to_it(monkeypatch):
-    """No payment line to confirm 11,54, so neither it nor the fix is trusted."""
-    ex, v = repaired(
-        monkeypatch,
-        {3: [195, 195, 195]},
-        "CUKI | *d | 1,98",
-        "DISARONNO | *d | 9,59",
-        "TOTALE EURO | 11,54",
-    )
-    assert codes(ex, v) == ["total_unconfirmed", "price_unconfirmed"]
-
-
-def test_prices_are_never_bent_towards_a_disputed_total(monkeypatch):
-    """The total reads 20,68 and the payment 20,65: aim at neither."""
-    ex, v = repaired(
-        monkeypatch,
-        {3: [198, 198, 198]},
-        "CUKI | *d | 1,95",
-        "DISARONNO | *d | 9,59",
-        "TOTALE EURO | 11,57",
-        "PAGAMENTO CARTA | 11,56",
-    )
-    assert [i.line_total_minor for i in ex.items] == [195, 959]
+def test_nothing_is_completed_towards_a_disputed_total():
+    """The total reads 11,57 and the payment 11,54: aim at neither."""
+    ex, v = mended(*HALF_READ, "TOTALE EURO | 11,57", "PAGAMENTO CARTA | 11,54")
+    assert [i.line_total_minor for i in ex.items] == [959]
     assert codes(ex, v) == ["total_disputed"]
 
 
-def test_every_item_named_in_the_review_is_marked_for_it(monkeypatch):
+def test_every_item_named_in_the_review_is_marked_for_it():
     lines, ex, v = parsed("CUKI | *d | 1,95", "X9 | *d | 80,99", "TOTALE EURO | 1,95")
-    document = build(
-        lines=lines, extraction=ex, validation=v, profile=esselunga(), ocr_meta={}
-    )
+    document = build(lines=lines, extraction=ex, validation=v, ocr_meta={})
     named = {r["item"] for r in document["review"] if r["item"] is not None}
     marked = {i["index"] for i in document["line_items"] if i["needs_review"]}
     assert named == marked == {1}
     assert document["status"] == "review"
-
-
-# --- reading the price column on its own -------------------------------------
-
-
-@pytest.mark.parametrize(
-    "text,cents",
-    [
-        ("2,96", 296),
-        ("»,98", 198),  # the thin leading 1 lost
-        ("ì,75", 175),
-        ("1}20", 120),  # a mangled separator
-        ("449", 449),  # the comma lost
-        (".499", 499),
-        ("120=S", -120),  # the minus read as '='
-        ("1,20-S", -120),
-    ],
-)
-def test_the_column_reread_reads_through_thermal_print_misreads(text, cents):
-    assert recheck.read_cell(text, esselunga()) == cents
-
-
-@pytest.mark.parametrize("text", ["1449", "0,3546", "bi", "1,865", "3,7"])
-def test_the_column_reread_refuses_what_it_cannot_tell(text):
-    assert recheck.read_cell(text, esselunga()) is None

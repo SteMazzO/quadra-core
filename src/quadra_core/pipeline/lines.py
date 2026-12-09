@@ -1,10 +1,14 @@
-"""Turn Tesseract TSV into lines of words, and find the price column."""
+"""Turn OCR words into lines, and find the price column.
+
+The words come as TSV in the columns Tesseract writes, whatever engine read them.
+"""
 
 from __future__ import annotations
 
 import csv
 import io
-import re
+from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 
 # Tesseract uses -1 for page/block/para/line rows, which carry no text.
@@ -79,13 +83,18 @@ class Line:
         return max(w.bottom for w in self.words)
 
     @property
+    def bbox(self) -> tuple[int, int, int, int]:
+        """The line's bounding box: left, top, width, height."""
+        return (self.left, self.top, self.right - self.left, self.bottom - self.top)
+
+    @property
     def conf(self) -> float:
         """Mean word confidence, 0 to 100."""
         return sum(w.conf for w in self.words) / len(self.words)
 
 
 def load_tsv(tsv: str) -> list[Word]:
-    """Parse Tesseract TSV into words, skipping blank and structural rows."""
+    """Parse TSV into words, skipping blank and structural rows."""
     words: list[Word] = []
     # QUOTE_NONE, or a stray quote in receipt text swallows the rest of the row.
     reader = csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE)
@@ -143,28 +152,26 @@ _SLOPE_NEIGHBOURS = 5
 
 def _fit_slope(line: Line) -> float | None:
     """Least-squares dy/dx through one line's word centres, or None if too short."""
-    if len(line.words) < _SLOPE_MIN_WORDS:
-        return None
     xs = [w.cx for w in line.words]
     ys = [w.cy for w in line.words]
-    spread = max(xs) - min(xs)
-    if spread <= 0:
+    # Words stacked at one x say nothing of the slope, however many they are.
+    if len(xs) < _SLOPE_MIN_WORDS or max(xs) == min(xs):
         return None
     mean_x = sum(xs) / len(xs)
     mean_y = sum(ys) / len(ys)
     variance = sum((x - mean_x) ** 2 for x in xs)
-    if variance <= 0:
-        return None
     covariance = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True))
     return covariance / variance
 
 
-def _slope_samples(lines: list[Line], page_width: float) -> list[tuple[float, float]]:
+def _slope_samples(
+    lines: list[Line], page_width: float, spread: float = _SLOPE_MIN_SPREAD
+) -> list[tuple[float, float]]:
     """(y, slope) for every row long enough to say which way it runs, sorted by y."""
     samples = []
     for line in lines:
         xs = [w.cx for w in line.words]
-        if not xs or (max(xs) - min(xs)) < page_width * _SLOPE_MIN_SPREAD:
+        if not xs or (max(xs) - min(xs)) < page_width * spread:
             continue
         slope = _fit_slope(line)
         if slope is not None:
@@ -189,36 +196,87 @@ def local_slope(samples: list[tuple[float, float]], y: float) -> float:
     return _median([slope for _y, slope in nearest])
 
 
+# Words side by side this close, in glyph heights, are one run of text: near
+# enough that no slope can have moved the second off the first's row.
+_RUN_GAP = 1.5
+_RUN_STEP = 0.3
+# A run has to cross this much of the page for its slope to mean anything.
+_RUN_MIN_SPREAD = 0.25
+
+
+def _runs(words: list[Word]) -> list[Line]:
+    """Chain each word to the one just left of it. The runs show the page's slope."""
+    runs: list[Line] = []
+    for word in sorted(words, key=lambda w: w.left):
+        best, best_step = None, 0.0
+        for run in runs:
+            last = run.words[-1]
+            reach = min(word.height, last.height)
+            step = abs(word.cy - last.cy)
+            if (
+                -0.5 * reach <= word.left - last.right <= _RUN_GAP * reach
+                and step <= _RUN_STEP * reach
+                and (best is None or step < best_step)
+            ):
+                best, best_step = run, step
+        if best is None:
+            runs.append(Line(words=[word]))
+        else:
+            best.words.append(word)
+    return runs
+
+
+def _stacked(a: Word, b: Word) -> bool:
+    """Whether one word sits over the other, not beside it.
+
+    Half of the wider word has to be covered: OCR now and then stretches a box
+    over its neighbour on the same row.
+    """
+    return min(a.right, b.right) - max(a.left, b.left) > max(a.width, b.width) / 2
+
+
 def _cluster(
     words: list[Word], limit: float, samples: list[tuple[float, float]]
 ) -> list[Line]:
-    """Group words whose centres agree once the page's slope is taken out."""
+    """Group words whose centres agree once the page's slope is taken out.
 
-    def level(word: Word) -> float:
-        # Where this word's row would cross the left edge, following the local slope.
-        return word.cy - local_slope(samples, word.cy) * word.cx
+    Two words of one row never sit one above the other. Where two want the
+    same place the nearer has it and the other looks again: a column heading
+    must not take the first price's place and push every price down a row.
+    """
+    # Where each word's row would cross the left edge, following the local slope.
+    level = [w.cy - local_slope(samples, w.cy) * w.cx for w in words]
+    rows: list[list[int]] = []
+    barred: set[tuple[int, int]] = set()
 
-    lines: list[Line] = []
-    centres: list[float] = []
-    for word in sorted(words, key=lambda w: (level(w), w.left)):
-        here = level(word)
-        for index in range(len(lines) - 1, -1, -1):
-            if abs(here - centres[index]) <= limit:
-                line = lines[index]
-                # Running mean, so one stray box does not drag the centre.
-                centres[index] = (centres[index] * len(line.words) + here) / (
-                    len(line.words) + 1
-                )
-                line.words.append(word)
+    def miss(word: int, row: int) -> float:
+        return abs(level[word] - sum(level[i] for i in rows[row]) / len(rows[row]))
+
+    queue = deque(sorted(range(len(words)), key=lambda i: (level[i], words[i].left)))
+    while queue:
+        word = queue.popleft()
+        near = [
+            row
+            for row in range(len(rows))
+            if (word, row) not in barred and miss(word, row) <= limit
+        ]
+        for row in sorted(near, key=lambda row: miss(word, row)):
+            rivals = [i for i in rows[row] if _stacked(words[i], words[word])]
+            if all(miss(i, row) > miss(word, row) for i in rivals):
+                for rival in rivals:
+                    rows[row].remove(rival)
+                    barred.add((rival, row))
+                    queue.append(rival)
+                rows[row].append(word)
                 break
         else:
-            lines.append(Line(words=[word]))
-            centres.append(here)
+            rows.append([word])
 
-    for i, line in enumerate(lines):
-        line.words.sort(key=lambda w: w.left)
-        line.index = i
-    return lines
+    rows.sort(key=lambda row: sum(level[i] for i in row) / len(row))
+    return [
+        Line(sorted((words[i] for i in row), key=lambda w: w.left), index)
+        for index, row in enumerate(rows)
+    ]
 
 
 def group_lines(words: list[Word], *, tolerance: float = 0.6) -> list[Line]:
@@ -227,10 +285,11 @@ def group_lines(words: list[Word], *, tolerance: float = 0.6) -> list[Line]:
         return []
 
     limit = median_glyph_height(words) * tolerance
-    # The first pass only finds which way the rows slope.
-    first = _cluster(words, limit, [])
-
     page_width = max(w.right for w in words) - min(w.left for w in words)
+    # Long runs give a first idea of the slope without guessing at the rows;
+    # the rows found with it, name to price, then show it exactly.
+    rough = _slope_samples(_runs(words), page_width, _RUN_MIN_SPREAD)
+    first = _cluster(words, limit, rough)
     samples = _slope_samples(first, page_width)
     if not samples or max(abs(s) for _y, s in samples) < _SLOPE_IGNORED:
         return first
@@ -276,7 +335,7 @@ def cluster_1d(values: list[float], *, gap: float) -> list[list[float]]:
 
 def discover_price_column(
     lines: list[Line],
-    price_re: re.Pattern[str],
+    is_price: Callable[[str], bool],
     *,
     gap: float = 0.08,
 ) -> tuple[float, float] | None:
@@ -287,7 +346,7 @@ def discover_price_column(
     block = text_block(lines)
     edges: list[float] = []
     for line in lines:
-        matches = [w for w in line.words if price_re.fullmatch(w.text)]
+        matches = [w for w in line.words if is_price(w.text)]
         if matches:
             edges.append(block.fraction(matches[-1].right))
 

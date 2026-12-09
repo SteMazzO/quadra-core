@@ -16,9 +16,10 @@ from quadra_core.pipeline.lines import (
     median_glyph_height,
     text_block,
 )
+from quadra_core.pipeline.rapid import to_tsv
 from quadra_core.testdata import OCR as FIXTURES
 
-PRICE = re.compile(r"\d{1,3},\d{2}")
+PRICE = re.compile(r"\d{1,3},\d{2}").fullmatch
 
 # The eight products and the total, as printed on the synthetic receipt.
 ITEM_PRICES = ["2,98", "2,30", "4,95", "3,09", "3,45", "3,79", "7,90", "3,56"]
@@ -52,6 +53,33 @@ def test_speckle_filter_uses_height_not_confidence():
     assert any(w.conf > 70 for w in dropped), "expected a high-confidence artefact"
     # And low-confidence real text must survive.
     assert any(w.conf < 10 for w in kept), "low-confidence real text was deleted"
+
+
+# The top of a photographed receipt, as RapidOCR boxed it: the names climb to
+# the right, the paper flattens towards the prices, and 'EURO' heads the column.
+CURLED = [
+    ("EURO", [[2268, 1900], [2441, 1900], [2441, 1990], [2268, 1990]]),
+    ("10,00", [[1940, 1965], [2141, 1965], [2141, 2059], [1940, 2059]]),
+    ("1,59", [[2268, 1971], [2439, 1971], [2439, 2063], [2268, 2063]]),
+    ("GINSENG & CAFFE", [[756, 1992], [1675, 1967], [1677, 2055], [758, 2079]]),
+    ("22,00", [[1934, 2034], [2141, 2034], [2141, 2128], [1934, 2128]]),
+    ("4,29", [[2262, 2040], [2439, 2040], [2439, 2138], [2262, 2138]]),
+    ("WHISKAS DRY ADULT", [[758, 2061], [1606, 2036], [1609, 2124], [760, 2148]]),
+    ("10,00", [[1938, 2103], [2141, 2103], [2141, 2197], [1938, 2197]]),
+    ("2,49", [[2258, 2114], [2433, 2114], [2433, 2203], [2258, 2203]]),
+    ("*CASTAGNE COTTE", [[760, 2130], [1641, 2103], [1643, 2191], [762, 2217]]),
+]
+
+
+def test_a_heading_over_the_prices_does_not_push_them_all_down_a_row():
+    """'EURO' is within reach of the first row, but its price is nearer."""
+    words = load_tsv(to_tsv([(text, 1.0, quad) for text, quad in CURLED]))
+    assert [line.text for line in group_lines(words)] == [
+        "EURO",
+        "GINSENG & CAFFE 10,00 1,59",
+        "WHISKAS DRY ADULT 22,00 4,29",
+        "*CASTAGNE COTTE 10,00 2,49",
+    ]
 
 
 def test_line_count_is_stable_across_image_quality():
