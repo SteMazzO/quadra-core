@@ -230,6 +230,19 @@ def test_headings_printed_below_the_total_head_something_else():
     assert items(document) == [("PANE", "1", 120)]
 
 
+def test_a_pack_size_in_a_name_does_not_end_the_items():
+    document = receipt(
+        "PANE | 1,20",
+        "UOVA FRESCHE 6 PEZZI | 2,49",
+        "LATTE | 0,99",
+        "TOTALE | 4,68",
+        "CONTANTI | 4,68",
+    )
+    assert document["status"] == "ok"
+    assert len(document["line_items"]) == 3
+    assert role("TOT QTY: 9 106.10") == "count"
+
+
 def test_headings_printed_below_the_payment_head_something_else():
     """The total's amount was not read: the payment says the items are over."""
     document = receipt(

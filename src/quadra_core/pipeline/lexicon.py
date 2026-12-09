@@ -329,6 +329,10 @@ def role(text: str) -> str | None:
         # label further along is a product, as in 'GEORGE CHEN IMPORTS'.
         if exact < len(phrase) and first:
             continue
+        # A number between a name and the count word makes it a pack size:
+        # 'UOVA FRESCHE 6 PEZZI' is a product, 'TOT QTY: 9' a count.
+        if name == "count" and first >= 2 and words[first - 1].isdigit():
+            continue
         rank = (len(phrase), exact, -first)
         if best is None or rank > best:
             best, found = rank, name
