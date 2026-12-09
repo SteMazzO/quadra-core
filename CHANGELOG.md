@@ -5,7 +5,7 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-09
 
 ### Added
 
@@ -50,6 +50,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - A column heading over the prices could push every price down a row.
 - A price glued to its currency, `2,58EUR`, was not read.
 - A product whose name is one letter from a footer label, `IMPORTS`, ended the items.
+- A pack size in a product name, `UOVA FRESCHE 6 PEZZI`, ended the items.
 
 ## [0.2.0] - 2026-10-01
 
@@ -106,5 +107,6 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - First release.
 
+[0.3.0]: https://github.com/SteMazzO/quadra-core/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/SteMazzO/quadra-core/compare/0.1...0.2.0
 [0.1.0]: https://github.com/SteMazzO/quadra-core/releases/tag/0.1
